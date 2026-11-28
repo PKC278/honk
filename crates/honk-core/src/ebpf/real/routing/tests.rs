@@ -71,6 +71,7 @@ fn rule(
         outbound: honk_config::routing::RoutingOutbound::Simple(outbound.into()),
         priority: 0,
         must,
+        block_drop: false,
         mark,
     }
 }
@@ -217,6 +218,7 @@ fn lazy_fact_cache_short_circuit_reuse_and_alternating_inputs() {
     a.domain = Some("a.test".into());
     a.dst_ip = "192.0.2.10".parse().unwrap();
     a.src_ip = "198.51.100.10".parse().unwrap();
+    a.process_name = Some("allowed".into());
     a.mac = Some("02:00:00:00:00:0a".into());
     let mut b = a.clone();
     b.domain = Some("b.test".into());
@@ -658,6 +660,7 @@ fn large_prefix_fact_policy() {
             outbound: honk_config::routing::RoutingOutbound::Simple("proxy".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0x500,
         }],
         "direct",
@@ -723,6 +726,7 @@ fn predicate_bits_and_capacity_limits() {
                 outbound: honk_config::routing::RoutingOutbound::Simple("proxy".into()),
                 priority: 0,
                 must: false,
+                block_drop: false,
                 mark: 0x600 + index,
             })
             .collect::<Vec<_>>();
@@ -778,6 +782,7 @@ fn predicate_bits_and_capacity_limits() {
             outbound: honk_config::routing::RoutingOutbound::Simple("proxy".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         });
         let rejected = Router::new(&overflow, "direct")

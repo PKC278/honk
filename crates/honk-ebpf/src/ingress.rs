@@ -372,6 +372,10 @@ fn cached_udp_decision(
     let mark = unsafe { state.meta.data.mark };
     let must = unsafe { state.meta.data.must };
     let offload = meta_raw & honk_ebpf_common::ROUTING_META_FLAG_OFFLOAD != 0;
+    if outbound == OUTBOUND_BLOCK && meta_raw & honk_ebpf_common::ROUTING_META_FLAG_BLOCK_DROP != 0
+    {
+        return Err(TC_ACT_SHOT);
+    }
 
     if state.state == UdpDecisionState::Proxy as u8 {
         if state.decision_token == 0 {
@@ -571,7 +575,9 @@ fn do_tproxy_lan_ingress(ctx: &TcContext, link_h_len: u32) -> Verdict {
         let mark = unsafe { tcp_state.meta.data.mark };
 
         let must = unsafe { tcp_state.meta.data.must };
-        if pkt.tuples.five.dst_port == 53 && outbound == OUTBOUND_BLOCK {
+        let block_drop =
+            unsafe { tcp_state.meta.raw } & honk_ebpf_common::ROUTING_META_FLAG_BLOCK_DROP != 0;
+        if outbound == OUTBOUND_BLOCK && (pkt.tuples.five.dst_port == 53 || block_drop) {
             return Err(TC_ACT_SHOT);
         }
         let offload =
@@ -751,7 +757,8 @@ fn do_tproxy_lan_ingress(ctx: &TcContext, link_h_len: u32) -> Verdict {
 
     let outbound = decision.outbound as u8;
     let mark = decision.mark;
-    let must = decision.must as u8;
+    let must = decision.is_must() as u8;
+    let block_drop = outbound == OUTBOUND_BLOCK && decision.is_block_drop();
     let domain_final = decision.domain_final != 0;
 
     // Cache mode-owned offload once per new flow. The generated decision's
@@ -773,6 +780,7 @@ fn do_tproxy_lan_ingress(ctx: &TcContext, link_h_len: u32) -> Verdict {
     pkt.trace_id = 0;
     if (short_lived_udp || pkt.l4proto == IPPROTO_TCP)
         && !offload_direct
+        && !block_drop
         && !(outbound == OUTBOUND_DIRECT && must != 0)
     {
         let ambiguous = pkt.route_witness.output.flags & honk_ebpf_common::ROUTE_TRACE_ENABLED != 0
@@ -790,12 +798,13 @@ fn do_tproxy_lan_ingress(ctx: &TcContext, link_h_len: u32) -> Verdict {
         if let Some(state) = &mut tcp_state {
             state.mac.copy_from_slice(&pkt.ethh.src_addr);
             state.trace_id = pkt.trace_id;
-            let meta = crate::contrack::build_routing_meta_with_offload(
+            let meta = crate::contrack::build_routing_meta_with_flags(
                 meta_outbound,
                 mark,
                 must,
                 pkt.tuples.dscp,
                 offload_direct,
+                block_drop,
             );
             state.meta = meta;
             if !crate::contrack::tcp::publish_tcp_routing(&pkt.tuples.five, state) {
@@ -834,16 +843,17 @@ fn do_tproxy_lan_ingress(ctx: &TcContext, link_h_len: u32) -> Verdict {
             return verdict;
         }
 
-        if !offload_direct && !(outbound == OUTBOUND_DIRECT && must != 0) {
+        if !offload_direct && !block_drop && !(outbound == OUTBOUND_DIRECT && must != 0) {
             pkt.trace_id =
                 crate::route::capture(&mut pkt.route_witness, &pkt.tuples.five, 0, false);
         }
-        let meta = crate::contrack::build_routing_meta_with_offload(
+        let meta = crate::contrack::build_routing_meta_with_flags(
             meta_outbound,
             mark,
             must,
             pkt.tuples.dscp,
             offload_direct,
+            block_drop,
         );
         let Some(scratch_ptr) = UDP_DECISION_SCRATCH_MAP.get_ptr_mut(0) else {
             crate::contrack::udp::abort_udp_preparing(&pkt.tuples.five, pkt.incarnation, 0);
@@ -854,7 +864,11 @@ fn do_tproxy_lan_ingress(ctx: &TcContext, link_h_len: u32) -> Verdict {
             state,
             meta,
             &pkt.ethh.src_addr,
-            UdpDecisionState::None,
+            if block_drop {
+                UdpDecisionState::Block
+            } else {
+                UdpDecisionState::None
+            },
             0,
             pkt.incarnation,
         );
@@ -875,7 +889,7 @@ fn do_tproxy_lan_ingress(ctx: &TcContext, link_h_len: u32) -> Verdict {
         return Err(TC_ACT_SHOT);
     }
 
-    if pkt.tuples.five.dst_port == 53 && outbound == OUTBOUND_BLOCK {
+    if outbound == OUTBOUND_BLOCK && (pkt.tuples.five.dst_port == 53 || block_drop) {
         return Err(TC_ACT_SHOT);
     }
     if (outbound == OUTBOUND_DIRECT && must != 0) || offload_direct {

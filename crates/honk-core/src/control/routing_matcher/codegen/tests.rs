@@ -25,6 +25,7 @@ fn rule(condition: serde_json::Value, outbound: &str) -> RoutingRule {
         outbound: RoutingOutbound::Simple(outbound.into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }
 }
@@ -409,4 +410,73 @@ fn assembler_accepts_signed_jump_range_endpoints() {
         });
     too_far_backward.ja(target).unwrap();
     assert!(too_far_backward.finish().is_err());
+}
+
+#[test]
+fn process_name_emits_wan_guard_and_exact_length_check() {
+    for condition in [
+        json!({"process_name": ["curl"]}),
+        json!({"not": {"process_name": ["curl"]}}),
+    ] {
+        let bytecode = emit(&[rule(condition, "proxy")]);
+        let start = rule_start(&bytecode, 0);
+        // Both positive and negated pname must guard on is_wan != 0 first so LAN skips the rule.
+        assert_eq!(
+            fields(&bytecode.insns[start]),
+            (BPF_LDX | BPF_W | BPF_MEM, R0, R6, INPUT_IS_WAN, 0)
+        );
+        assert_eq!(
+            bytecode.insns[start + 1].code as u32,
+            BPF_JMP | BPF_JEQ | BPF_K
+        );
+        assert_eq!(bytecode.insns[start + 1].dst_reg(), R0);
+        assert_eq!(bytecode.insns[start + 1].imm, 0);
+        // Exact length comparison against 4 ("curl"), never sliding-window JLT.
+        assert!(bytecode.insns[start..].iter().any(|insn| {
+            insn.code as u32 == BPF_JMP | BPF_JNE | BPF_K && insn.dst_reg() == R4 && insn.imm == 4
+        }));
+    }
+}
+
+#[test]
+fn block_drop_packs_flag_into_routing_decision_must() {
+    let mut drop_rule = rule(json!({"port": ["443"]}), "block");
+    drop_rule.block_drop = true;
+    let mut must_drop_rule = rule(json!({"port": ["8443"]}), "block");
+    must_drop_rule.block_drop = true;
+    must_drop_rule.must = true;
+
+    let router = Router::new(&[drop_rule, must_drop_rule], "direct").unwrap();
+    let ids =
+        std::collections::HashMap::from([("direct".to_string(), 0u8), ("block".to_string(), 1u8)]);
+    let plan = RoutingPushPlan::compile(&router, &ids, DialMode::Ip).unwrap();
+    let fds = RoutingMapFds {
+        destination_v4: 11,
+        destination_v6: 12,
+        source_v4: 13,
+        source_v6: 14,
+        mac: 15,
+        domain: 16,
+    };
+    let bytecode = emit_routing_program(&plan, fds).unwrap();
+    assert!(bytecode.insns.iter().any(|insn| {
+        fields(insn)
+            == (
+                BPF_ST | BPF_W | BPF_MEM,
+                R7,
+                0,
+                MUST,
+                ROUTING_DECISION_FLAG_BLOCK_DROP as i32,
+            )
+    }));
+    assert!(bytecode.insns.iter().any(|insn| {
+        fields(insn)
+            == (
+                BPF_ST | BPF_W | BPF_MEM,
+                R7,
+                0,
+                MUST,
+                (ROUTING_DECISION_FLAG_MUST | ROUTING_DECISION_FLAG_BLOCK_DROP) as i32,
+            )
+    }));
 }

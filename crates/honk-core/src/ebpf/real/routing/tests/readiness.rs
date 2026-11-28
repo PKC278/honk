@@ -27,6 +27,7 @@ fn kernel_rule(
         action: KernelAction {
             outbound,
             must,
+            block_drop: false,
             mark,
             direct_mark_index: None,
         },

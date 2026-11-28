@@ -118,6 +118,7 @@ fn fixture(
         outbound: RoutingOutbound::Simple("beta".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     });
     let router = Router::new(&config.routing.rules, &config.routing.default_outbound).unwrap();
@@ -697,6 +698,7 @@ async fn direct_dns_carrier_pins_packet_mark_not_latest_tuple_handoff() {
             outbound: RoutingOutbound::Simple("direct".into()),
             priority: 0,
             must: true,
+            block_drop: false,
             mark,
         })
         .collect();

@@ -136,6 +136,7 @@ fn routing_via(target: &str, refuse: bool) -> (SharedOutbounds, Arc<AtomicUsize>
         outbound: RoutingOutbound::Simple(target.into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
     let dials = Arc::new(AtomicUsize::new(0));

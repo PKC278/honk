@@ -81,6 +81,7 @@ mod tests {
             outbound: RoutingOutbound::Simple(outbound.into()),
             priority: 0,
             must: true,
+            block_drop: false,
             mark: 0,
         }
     }

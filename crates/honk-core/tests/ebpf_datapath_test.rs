@@ -756,7 +756,7 @@ fn cached_route_health_and_pending_marks() {
             cached_state(BLOCK_OUTBOUND, 0, 0, false, false),
             false,
             0,
-            TC_ACT_SHOT,
+            TC_ACT_REDIRECT,
         ),
         (
             IPPROTO_UDP,

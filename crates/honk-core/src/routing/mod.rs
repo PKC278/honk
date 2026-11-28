@@ -45,6 +45,7 @@ pub struct RouteAction {
     pub must: bool,
     pub mark: Option<DirectMark>,
     pub direct_mark_index: Option<u8>,
+    pub block_drop: bool,
 }
 
 impl RouteAction {
@@ -207,6 +208,7 @@ impl Router {
                 must: false,
                 mark: None,
                 direct_mark_index: None,
+                block_drop: false,
             },
             &sources,
             &mut SharedMatchers::default(),
@@ -236,6 +238,7 @@ impl Router {
             must: routing.default_must,
             mark: DirectMark::new(routing.default_mark),
             direct_mark_index: None,
+            block_drop: routing.default_block_drop,
         };
         Self::build(&routing.rules, fallback, geo_sources, shared)
     }
@@ -276,6 +279,7 @@ impl Router {
                     must: rule.must,
                     mark: DirectMark::new(rule.mark),
                     direct_mark_index: None,
+                    block_drop: rule.block_drop,
                 },
                 expression: String::new(),
                 #[cfg(feature = "native-api")]
@@ -508,6 +512,13 @@ impl Router {
                 .iter()
                 .enumerate()
                 .all(|(index, condition)| {
+                    // LAN/no-process traffic skips any rule referencing pname, positive or negated.
+                    if matches!(condition.predicate, CompiledPredicate::ProcessName(_))
+                        && input.process_name.is_none()
+                    {
+                        observe(index, false);
+                        return false;
+                    }
                     // Production absence is a miss before negation; simulations retain unknown.
                     let matched = self
                         .evaluate_predicate::<false>(
@@ -564,7 +575,7 @@ impl Router {
                 .dscp
                 .map(|dscp| bounded_any::<BOUNDED, _>(values, deadline, |value| *value == dscp)),
             CompiledPredicate::ProcessName(patterns) => input.process_name.map(|name| {
-                bounded_any::<BOUNDED, _>(patterns, deadline, |pattern| name.contains(pattern))
+                bounded_any::<BOUNDED, _>(patterns, deadline, |pattern| name == pattern)
             }),
             CompiledPredicate::Mac(macs) => input.mac.map(|mac| {
                 normalize_mac_bytes(mac).is_some_and(|mac| {

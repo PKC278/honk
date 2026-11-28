@@ -701,6 +701,7 @@ pub(in crate::control) fn changed_routing_config() -> Config {
             outbound: honk_config::routing::RoutingOutbound::Simple("direct".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         });
     config
@@ -732,6 +733,7 @@ pub(in crate::control) fn score_reload_config(revision: u64) -> Config {
             outbound: honk_config::routing::RoutingOutbound::Simple("direct".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         });
     config.nodes = nodes.to_vec();

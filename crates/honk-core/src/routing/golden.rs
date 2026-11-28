@@ -152,14 +152,15 @@ pub(crate) fn fixtures() -> (Router, Vec<GoldenCase>) {
             "process_name",
             json!(["curl", "abcdefghijklmnop"]),
             vec![
-                (sample(|c| c.process_name = Some("my-curl".into())), true),
+                (sample(|c| c.process_name = Some("curl".into())), true),
+                (sample(|c| c.process_name = Some("my-curl".into())), false),
                 (
                     sample(|c| c.process_name = Some("abcdefghijklmno".into())),
                     true,
                 ),
                 (
                     sample(|c| c.process_name = Some(format!("{}curl", "\u{fffd}".repeat(11)))),
-                    true,
+                    false,
                 ),
                 (sample(|c| c.process_name = Some("wget".into())), false),
                 (connection(), false),
@@ -251,6 +252,7 @@ pub(crate) fn fixtures() -> (Router, Vec<GoldenCase>) {
                 outbound: RoutingOutbound::Simple(outbound.into()),
                 priority: 0,
                 must: false,
+                block_drop: false,
                 mark,
             });
             for (sample_index, (source, hit)) in samples.iter().enumerate() {
@@ -260,7 +262,11 @@ pub(crate) fn fixtures() -> (Router, Vec<GoldenCase>) {
                 } else {
                     connection.src_port = gate;
                 }
-                let matched = *hit != negated;
+                let matched = if field == "process_name" && source.process_name.is_none() {
+                    false
+                } else {
+                    *hit != negated
+                };
                 cases.push(GoldenCase {
                     label: format!("{field}/{negated}/{sample_index}"),
                     connection,
@@ -436,6 +442,7 @@ pub(crate) fn fixtures() -> (Router, Vec<GoldenCase>) {
             outbound: RoutingOutbound::Simple("proxy".into()),
             priority: 0,
             must: case.must,
+            block_drop: false,
             mark,
         });
         for (sample_index, (connection, hit)) in case.samples.into_iter().enumerate() {
@@ -468,6 +475,7 @@ pub(crate) fn fixtures() -> (Router, Vec<GoldenCase>) {
             outbound: RoutingOutbound::Simple(outbound.into()),
             priority,
             must,
+            block_drop: false,
             mark,
         });
     }

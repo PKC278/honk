@@ -11,6 +11,7 @@ fn rule(condition: RoutingCondition, outbound: &str, priority: u32) -> ConfigRul
         outbound: RoutingOutbound::Simple(outbound.into()),
         priority,
         must: false,
+        block_drop: false,
         mark: 0,
     }
 }
@@ -535,8 +536,18 @@ fn observed_route_uses_production_absence_before_negation_not_simulation_unknown
             rule(
                 RoutingCondition {
                     not: RoutingNotCondition {
-                        domain: vec!["example.test".into()],
                         process_name: vec!["curl".into()],
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                "lan-skip-pname",
+                1,
+            ),
+            rule(
+                RoutingCondition {
+                    not: RoutingNotCondition {
+                        domain: vec!["example.test".into()],
                         mac: vec!["aa:bb:cc:dd:ee:ff".into()],
                         dscp: vec!["8".into()],
                         ..Default::default()
@@ -544,7 +555,7 @@ fn observed_route_uses_production_absence_before_negation_not_simulation_unknown
                     ..Default::default()
                 },
                 "absent",
-                1,
+                2,
             ),
         ],
         "fallback",
@@ -561,7 +572,9 @@ fn observed_route_uses_production_absence_before_negation_not_simulation_unknown
             MatchResult::Skipped
         ]
     );
-    assert_eq!(observed.rules[1].conditions, [MatchResult::Matched; 4]);
+    // Absent process_name (LAN traffic) skips negated pname rules instead of matching them.
+    assert_eq!(observed.rules[1].conditions, [MatchResult::NotMatched]);
+    assert_eq!(observed.rules[2].conditions, [MatchResult::Matched; 3]);
     let evaluated = observed_rule_evaluations("instance", 7, &router, &observed.rules);
     assert!(evaluated.iter().all(|rule| {
         rule.missing_inputs.is_empty()

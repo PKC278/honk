@@ -199,7 +199,7 @@ fn evaluate_policy(
     if status == 0
         && input.dst_port == 53
         && (input.l4proto == L4ProtoType::Tcp as u32 || input.l4proto == L4ProtoType::Udp as u32)
-        && decision.must == 0
+        && !decision.is_must()
     {
         decision.outbound = OUTBOUND_CONTROL_PLANE_ROUTING as u32;
         if trace_enabled {

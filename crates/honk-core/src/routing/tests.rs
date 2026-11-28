@@ -108,6 +108,7 @@ fn test_domain_suffix_route() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -141,6 +142,7 @@ fn test_sniffed_domain_miss_falls_through_to_ip_rule() {
             outbound: RoutingOutbound::Simple("proxy".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         },
         RoutingRule {
@@ -152,6 +154,7 @@ fn test_sniffed_domain_miss_falls_through_to_ip_rule() {
             outbound: RoutingOutbound::Simple("direct".into()),
             priority: 1,
             must: false,
+            block_drop: false,
             mark: 0,
         },
     ];
@@ -182,6 +185,7 @@ fn test_ip_cidr_route() {
         outbound: RoutingOutbound::Simple("direct".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -226,6 +230,7 @@ fn test_port_route() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -271,6 +276,7 @@ fn test_priority_ordering() {
             outbound: RoutingOutbound::Simple("proxy1".into()),
             priority: 100,
             must: false,
+            block_drop: false,
             mark: 0,
         },
         RoutingRule {
@@ -282,6 +288,7 @@ fn test_priority_ordering() {
             outbound: RoutingOutbound::Simple("proxy2".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         },
     ];
@@ -332,6 +339,7 @@ fn test_geosite_cn_route() {
         outbound: RoutingOutbound::Simple("direct".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -398,6 +406,7 @@ fn test_mac_route_matching() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -437,6 +446,7 @@ fn test_process_name_route_matching() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -444,8 +454,9 @@ fn test_process_name_route_matching() {
 
     assert_eq!(
         router.route(&make_conn(Some("/usr/bin/curl"), None)),
-        "proxy"
+        "direct"
     );
+    assert_eq!(router.route(&make_conn(Some("my-curl"), None)), "direct");
     assert_eq!(router.route(&make_conn(Some("curl"), None)), "proxy");
     assert_eq!(router.route(&make_conn(Some("wget"), None)), "direct");
     assert_eq!(router.route(&make_conn(None, None)), "direct");
@@ -463,6 +474,7 @@ fn test_mac_and_process_name_combined() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -520,6 +532,7 @@ fn test_domain_exact_route() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -543,6 +556,7 @@ fn test_domain_keyword_route() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -566,6 +580,7 @@ fn test_domain_regex_route() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -589,6 +604,7 @@ fn test_domain_glob_route() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -612,6 +628,7 @@ fn test_source_ip_route() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -635,6 +652,7 @@ fn test_source_port_route() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -658,6 +676,7 @@ fn test_protocol_route() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -681,6 +700,7 @@ fn test_ip_version_route() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -703,6 +723,7 @@ fn test_mixed_family_ip_route() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -729,6 +750,7 @@ fn test_dscp_route() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -755,6 +777,7 @@ fn test_geoip_private_route() {
         outbound: RoutingOutbound::Simple("direct".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -858,6 +881,7 @@ fn test_geosite_route() {
         outbound: RoutingOutbound::Simple("direct".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -955,6 +979,7 @@ fn test_must_flag_on_rule() {
         outbound: RoutingOutbound::Simple("direct".into()),
         priority: 0,
         must: true,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -978,6 +1003,7 @@ fn test_route_action_must() {
             outbound: RoutingOutbound::Simple("direct".into()),
             priority: 0,
             must: true,
+            block_drop: false,
             mark: 0,
         },
         RoutingRule {
@@ -989,6 +1015,7 @@ fn test_route_action_must() {
             outbound: RoutingOutbound::Simple("proxy".into()),
             priority: 1,
             must: false,
+            block_drop: false,
             mark: 0,
         },
     ];
@@ -1022,6 +1049,7 @@ fn test_mark_propagation() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 42,
     }];
 
@@ -1081,6 +1109,7 @@ fn terminal_direct_mark_capacity_counts_distinct_terminal_marks_only() {
             outbound: RoutingOutbound::Simple("direct".into()),
             priority: index,
             must: true,
+            block_drop: false,
             mark: 0x3fff_ff00 + index,
         })
         .collect();
@@ -1164,6 +1193,7 @@ fn test_combined_conditions_and_semantics() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -1255,6 +1285,7 @@ fn geosite_policy_fingerprint_covers_the_exact_expansion() {
         outbound: RoutingOutbound::Simple("direct".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
     let router = Router::new(&rules, "proxy").unwrap();
@@ -1292,6 +1323,7 @@ fn test_domain_bitmap_does_not_claim_default_as_match() {
         outbound: RoutingOutbound::Simple("direct".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
     let router = Router::new(&rules, "🍥 final").unwrap();
@@ -1336,6 +1368,7 @@ fn domain_bitmap_covers_full_regex_and_negative_compound_conditions() {
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
     let router = Router::new(&rules, "direct").unwrap();
@@ -1377,6 +1410,7 @@ mod negation {
             outbound: RoutingOutbound::Simple(outbound.into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         }
     }
@@ -1480,10 +1514,13 @@ mod negation {
     #[test]
     fn test_negated_pname() {
         let mut hit = conn();
-        hit.process_name = Some("/usr/bin/curl".into());
+        hit.process_name = Some("curl".into());
         let mut veto = conn();
         veto.process_name = Some("wget".into());
         check(not(&[("process_name", "wget")]), &hit, &veto);
+        let mut sub = conn();
+        sub.process_name = Some("my-wget".into());
+        check(not(&[("process_name", "wget")]), &sub, &veto);
         let mut resolved = conn();
         resolved.process_name = Some("systemd-resolve".into());
         check(
@@ -1491,6 +1528,13 @@ mod negation {
             &hit,
             &resolved,
         );
+        // LAN traffic (process_name == None) must skip negated pname rules.
+        let router = Router::new(
+            &[rule("lan-skip", not(&[("process_name", "wget")]), "hit")],
+            "fallback",
+        )
+        .unwrap();
+        assert_eq!(router.route(&conn()), "fallback");
     }
 
     #[test]
@@ -1568,6 +1612,7 @@ mod negation {
                 outbound: RoutingOutbound::Simple("direct".into()),
                 priority: 0,
                 must: true,
+                block_drop: false,
                 mark: 0,
             },
             RoutingRule {
@@ -1579,6 +1624,7 @@ mod negation {
                 outbound: RoutingOutbound::Simple("proxy".into()),
                 priority: 1,
                 must: false,
+                block_drop: false,
                 mark: 0,
             },
         ];
@@ -1627,6 +1673,7 @@ fn bare_ip_in_dip_sip_parses_as_host_route() {
         outbound: RoutingOutbound::Simple("direct".into()),
         priority: 0,
         must: true,
+        block_drop: false,
         mark: 0,
     }];
     let router = Router::new(&rules, "proxy").unwrap();

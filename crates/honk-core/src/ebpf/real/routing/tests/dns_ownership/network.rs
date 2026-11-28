@@ -188,17 +188,19 @@ fn non_dns_wildcard_v4_v6_udp_locality_preserves_forwarded_policy() {
     for use_redirect_peer in [0, 1] {
         isolated(move || {
             let mut fixture = NetworkFixture::new(use_redirect_peer);
+            let mut block_forwarded = rule(
+                "block-forwarded",
+                RoutingCondition {
+                    dscp: vec![DSCP_BLOCK_MUST.to_string()],
+                    ..Default::default()
+                },
+                "block",
+                0,
+                true,
+            );
+            block_forwarded.block_drop = true;
             let plan = compile(&[
-                rule(
-                    "block-forwarded",
-                    RoutingCondition {
-                        dscp: vec![DSCP_BLOCK_MUST.to_string()],
-                        ..Default::default()
-                    },
-                    "block",
-                    0,
-                    true,
-                ),
+                block_forwarded,
                 rule(
                     "native-control",
                     RoutingCondition {

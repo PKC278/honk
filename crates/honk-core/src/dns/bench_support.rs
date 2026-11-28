@@ -81,6 +81,7 @@ impl ProjectionBenchmark {
             outbound: honk_config::routing::RoutingOutbound::Simple("direct".to_owned()),
             priority: 1,
             must: false,
+            block_drop: false,
             mark: 0,
         };
         let matcher = Arc::new(Router::new(&[rule], "direct").expect("benchmark router"));

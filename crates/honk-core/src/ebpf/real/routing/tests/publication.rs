@@ -110,6 +110,7 @@ fn publication_failure_recovery_and_frozen_root() {
             outbound: honk_config::routing::RoutingOutbound::Simple("proxy".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0x600 + index,
         })
         .collect::<Vec<_>>();
@@ -162,6 +163,7 @@ fn publication_failure_recovery_and_frozen_root() {
         outbound: honk_config::routing::RoutingOutbound::Simple("block".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0x700,
     };
     let recovery_router = Router::new(std::slice::from_ref(&recovery_rule), "direct").unwrap();

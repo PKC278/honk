@@ -83,6 +83,7 @@ fn routing_rule(name: &str, address: SocketAddr) -> RoutingRule {
         outbound: RoutingOutbound::Simple(name.into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }
 }

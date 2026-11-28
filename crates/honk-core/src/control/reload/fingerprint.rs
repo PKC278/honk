@@ -137,6 +137,7 @@ mod tests {
                 outbound: honk_config::routing::RoutingOutbound::Simple("direct".into()),
                 priority: 0,
                 must: false,
+                block_drop: false,
                 mark: 0,
             });
         assert!(!routing_state_reusable(&first, &second));

@@ -24,6 +24,9 @@ pub struct RoutingRule {
     /// fwmark to set on matched connections (0 = no mark).
     #[serde(default)]
     pub mark: u32,
+    /// When `outbound == "block"`, silently drop in the kernel datapath instead of rejecting in userspace.
+    #[serde(default)]
+    pub block_drop: bool,
 }
 
 /// Conditions for matching traffic.
@@ -292,6 +295,9 @@ pub struct RoutingConfig {
     /// Fallback direct mark (0 = no mark).
     #[serde(default)]
     pub default_mark: u32,
+    /// When fallback is `block`, silently drop in the kernel datapath.
+    #[serde(default)]
+    pub default_block_drop: bool,
     #[serde(skip)]
     complex_rule_sources: HashMap<String, String>,
 }
@@ -307,6 +313,7 @@ impl Default for RoutingConfig {
             default_outbound: "direct".to_string(),
             default_must: false,
             default_mark: 0,
+            default_block_drop: false,
             complex_rule_sources: HashMap::new(),
         }
     }

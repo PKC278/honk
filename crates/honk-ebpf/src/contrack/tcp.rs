@@ -1,7 +1,7 @@
 //! TCP conntrack: SYN claim and classification, publication, and per-packet state refresh.
 
 use super::{
-    ConntrackArgs, allocate_flow_incarnation, build_routing_meta, conntrack_output,
+    ConntrackArgs, allocate_flow_incarnation, build_routing_meta_with_flags, conntrack_output,
     is_new_tcp_connection, occupancy_add, tcp_live_pinned,
 };
 use crate::{
@@ -261,7 +261,14 @@ fn update_tcp_locked(state: &mut ConnState, args: &ConntrackArgs, now: u64, fin_
         }
         state.pid = args.pid;
         state.trace_id = args.trace_id;
-        state.meta = build_routing_meta(args.outbound, args.mark, args.must, args.dscp);
+        state.meta = build_routing_meta_with_flags(
+            args.outbound,
+            args.mark,
+            args.must,
+            args.dscp,
+            false,
+            args.block_drop(),
+        );
     }
 }
 
@@ -517,6 +524,26 @@ pub fn mark_tcp_seen(
     trace_id: u32,
     syn: &TcpPublisher,
 ) -> Option<&'static mut ConnState> {
+    mark_tcp_seen_with_drop(
+        key, tcph, outbound, mark, must, false, mac, dscp, pname, pid, trace_id, syn,
+    )
+}
+
+#[inline(always)]
+pub fn mark_tcp_seen_with_drop(
+    key: &TuplesKey,
+    tcph: &TcpHdr,
+    outbound: Option<&u8>,
+    mark: Option<&u32>,
+    must: Option<&u8>,
+    block_drop: bool,
+    mac: Option<&[u8; 6]>,
+    dscp: u8,
+    pname: Option<&[u8; 16]>,
+    pid: u32,
+    trace_id: u32,
+    syn: &TcpPublisher,
+) -> Option<&'static mut ConnState> {
     let zero: u32 = 0;
     let args = unsafe { CONNTRACK_ARGS_MAP.get_ptr_mut(zero).map(|ptr| &mut *ptr)? };
 
@@ -527,6 +554,7 @@ pub fn mark_tcp_seen(
     };
 
     args.set(dscp, pid, routing, mac, pname);
+    args.set_block_drop(block_drop);
     args.trace_id = trace_id;
     if is_new_tcp_connection(tcph) == (syn.syn == TcpSyn::NonSyn) {
         return None;

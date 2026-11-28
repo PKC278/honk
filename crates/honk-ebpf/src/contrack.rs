@@ -29,6 +29,7 @@ use network_types::tcp::TcpHdr;
 const CT_ARGS_HAS_ROUTING: u8 = 1 << 0;
 const CT_ARGS_HAS_MAC: u8 = 1 << 1;
 const CT_ARGS_HAS_PNAME: u8 = 1 << 2;
+const CT_ARGS_BLOCK_DROP: u8 = 1 << 3;
 
 /// Per-CPU scratch for one packet's routing facts. `tcp_binding` also reuses it as the
 /// `bpf_sock_tuple` lookup buffer, hence the size/alignment asserts there.
@@ -64,6 +65,18 @@ impl ConntrackArgs {
     #[inline(always)]
     fn has_pname(&self) -> bool {
         (self.flags & CT_ARGS_HAS_PNAME) != 0
+    }
+
+    #[inline(always)]
+    fn block_drop(&self) -> bool {
+        (self.flags & CT_ARGS_BLOCK_DROP) != 0
+    }
+
+    #[inline(always)]
+    fn set_block_drop(&mut self, block_drop: bool) {
+        if block_drop {
+            self.flags |= CT_ARGS_BLOCK_DROP;
+        }
     }
 
     #[inline(always)]
@@ -169,6 +182,18 @@ pub fn build_routing_meta_with_offload(
     dscp: u8,
     offload: bool,
 ) -> RoutingMeta {
+    build_routing_meta_with_flags(outbound, mark, must, dscp, offload, false)
+}
+
+#[inline(always)]
+pub fn build_routing_meta_with_flags(
+    outbound: u8,
+    mark: u32,
+    must: u8,
+    dscp: u8,
+    offload: bool,
+    block_drop: bool,
+) -> RoutingMeta {
     let raw: u64 = (outbound as u64)
         | ((mark as u64) << 8)
         | ((must as u64) << 40)
@@ -176,6 +201,11 @@ pub fn build_routing_meta_with_offload(
         | (1u64 << 56)
         | if offload {
             honk_ebpf_common::ROUTING_META_FLAG_OFFLOAD
+        } else {
+            0
+        }
+        | if block_drop {
+            honk_ebpf_common::ROUTING_META_FLAG_BLOCK_DROP
         } else {
             0
         };

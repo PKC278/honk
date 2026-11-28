@@ -1886,6 +1886,7 @@ mod scan_tests {
             outbound: honk_config::routing::RoutingOutbound::Simple("proxy".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         };
         let requirements = GeoRequirements::for_traffic(std::slice::from_ref(&rule));

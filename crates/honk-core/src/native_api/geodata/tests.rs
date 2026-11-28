@@ -132,6 +132,7 @@ fn world_with(outbound: Arc<impl TcpOutbound + 'static>, dials: Arc<AtomicUsize>
         outbound: RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
     let mut proxy_registry = ProxyRegistry::new();

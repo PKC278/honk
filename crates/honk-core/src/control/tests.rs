@@ -701,6 +701,7 @@ async fn routing_reload_retires_direct_udp_sockets_but_unrelated_reload_preserve
             outbound: honk_config::routing::RoutingOutbound::Simple("direct".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0x321,
         });
     assert!(
@@ -5103,6 +5104,7 @@ fn nfqueue_tc_netns_direct_proxy_contract() -> anyhow::Result<()> {
                     ),
                     priority: 0,
                     must: false,
+                    block_drop: false,
                     mark: 0,
                 });
             config
@@ -5119,6 +5121,7 @@ fn nfqueue_tc_netns_direct_proxy_contract() -> anyhow::Result<()> {
                     ),
                     priority: 0,
                     must: false,
+                    block_drop: false,
                     mark: 0,
                 });
             let router = Router::new(&config.routing.rules, &config.routing.default_outbound)?;

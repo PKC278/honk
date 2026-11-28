@@ -74,17 +74,19 @@ fn families() -> [(IpAddr, IpAddr, IpAddr); 2] {
 }
 
 fn fixture(outbound: &str, side: &str) -> (RealEbpfBackend, TproxyListeners) {
+    let mut primary = rule(
+        "fragments",
+        RoutingCondition {
+            port: vec!["443".into()],
+            ..Default::default()
+        },
+        outbound,
+        USER_MARK,
+        true,
+    );
+    primary.block_drop = outbound == "block";
     let (mut backend, _, listeners) = publish(&[
-        rule(
-            "fragments",
-            RoutingCondition {
-                port: vec!["443".into()],
-                ..Default::default()
-            },
-            outbound,
-            USER_MARK,
-            true,
-        ),
+        primary,
         rule(
             "native",
             RoutingCondition {

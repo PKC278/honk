@@ -96,6 +96,7 @@ pub(super) fn projection_controller(
                 outbound: RoutingOutbound::Simple("direct".into()),
                 priority: 0,
                 must: false,
+                block_drop: false,
                 mark: 0,
             }],
             "direct",

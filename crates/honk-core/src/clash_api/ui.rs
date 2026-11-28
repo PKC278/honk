@@ -1075,6 +1075,7 @@ mod tests {
             outbound: RoutingOutbound::Simple("block".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         }];
         let ctx = test_ctx(&ui_dir, &rules);
@@ -1210,6 +1211,7 @@ mod tests {
             outbound: RoutingOutbound::Simple("block".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         }];
         let dir = tempfile::tempdir().unwrap();
@@ -1243,6 +1245,7 @@ mod tests {
             outbound: RoutingOutbound::Simple("block".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         }];
         let dir = tempfile::tempdir().unwrap();
@@ -1309,6 +1312,7 @@ mod tests {
             outbound: RoutingOutbound::Simple("mock".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         }];
         let dir = tempfile::tempdir().unwrap();
@@ -1515,6 +1519,7 @@ mod tests {
             outbound: RoutingOutbound::Simple("ui-parent".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         }];
         let mut registry = ProxyRegistry::new();
@@ -1613,6 +1618,7 @@ mod tests {
             outbound: RoutingOutbound::Simple("ui-direct".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         }];
         let dir = tempfile::tempdir().unwrap();

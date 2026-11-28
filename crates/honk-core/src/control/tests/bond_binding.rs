@@ -354,6 +354,7 @@ fn run_child(case: &str) -> anyhow::Result<()> {
                         outbound: RoutingOutbound::Simple("direct".into()),
                         priority: 0,
                         must: true,
+                        block_drop: false,
                         mark: 0,
                     });
                 }

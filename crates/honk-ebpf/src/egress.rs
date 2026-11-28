@@ -27,7 +27,7 @@ use network_types::eth::EthHdr;
 use crate::{
     contrack::{
         copy_reversed_tuples, is_new_tcp_connection, is_short_lived_udp_traffic,
-        tcp::mark_tcp_seen,
+        tcp::{mark_tcp_seen, mark_tcp_seen_with_drop},
         udp::{lookup_udp_seen, mark_udp_seen},
     },
     maps::{
@@ -83,7 +83,7 @@ const DOMAIN_DEFAULT: u32 = 0;
 ///   - ip_idx: 0 = IPv4, 1 = IPv6
 #[inline(always)]
 pub fn wan_outbound_is_alive(ctx: &TcContext, outbound: u8, l4proto: u8, dport: u16) -> bool {
-    if dport == 53 {
+    if dport == 53 || outbound == OUTBOUND_BLOCK {
         return true;
     }
 
@@ -291,7 +291,8 @@ fn do_tproxy_wan_egress_tcp(
         decision.apply_mode_flags(flags, tuples.five.dst_port);
         outbound = decision.handoff_outbound();
         mark = decision.mark;
-        must = decision.must != 0;
+        must = decision.is_must();
+        let block_drop = outbound == OUTBOUND_BLOCK && decision.is_block_drop();
         let must_val = must as u8;
 
         let dscp = tuples.dscp;
@@ -306,7 +307,7 @@ fn do_tproxy_wan_egress_tcp(
         let ambiguous = pkt.route_witness.output.flags & honk_ebpf_common::ROUTE_TRACE_ENABLED != 0
             && (crate::maps::CONN_STATE_MAP.get_ptr(&tuples.five).is_some()
                 || ROUTING_HANDOFF_MAP.get_ptr(&tuples.five).is_some());
-        trace_id = if outbound == OUTBOUND_BLOCK
+        trace_id = if (outbound == OUTBOUND_BLOCK && (dns || block_drop))
             || (outbound == OUTBOUND_DIRECT && mark == 0 && (!dns || must))
         {
             0
@@ -314,12 +315,13 @@ fn do_tproxy_wan_egress_tcp(
             crate::route::capture(&mut pkt.route_witness, &tuples.five, 0, ambiguous)
         };
 
-        let tcp_conn = mark_tcp_seen(
+        let tcp_conn = mark_tcp_seen_with_drop(
             &tuples.five,
             tcph,
             outbound_ptr,
             mark_ptr,
             must_ptr,
+            block_drop,
             Some(&mac),
             dscp,
             pname_bytes,
@@ -335,6 +337,9 @@ fn do_tproxy_wan_egress_tcp(
             if outbound == OUTBOUND_DIRECT && mark == 0 {
                 return Err(TC_ACT_UNSPEC);
             }
+            return Err(TC_ACT_SHOT);
+        }
+        if outbound == OUTBOUND_BLOCK && (dns || block_drop) {
             return Err(TC_ACT_SHOT);
         }
     } else {
@@ -361,6 +366,11 @@ fn do_tproxy_wan_egress_tcp(
                 outbound = (meta_raw & 0xFF) as u8;
                 mark = ((meta_raw >> 8) & 0xFFFFFFFF) as u32;
                 must = ((meta_raw >> 40) & 1) != 0;
+                if outbound == OUTBOUND_BLOCK
+                    && (dns || (meta_raw & honk_ebpf_common::ROUTING_META_FLAG_BLOCK_DROP) != 0)
+                {
+                    return Err(TC_ACT_SHOT);
+                }
                 handoff_pname = Some(&conn.pname);
                 handoff_pid = conn.pid;
                 mac.copy_from_slice(&conn.mac);
@@ -383,8 +393,6 @@ fn do_tproxy_wan_egress_tcp(
     if outbound == OUTBOUND_DIRECT && mark == 0 && (!dns || must) {
         ctx.set_mark(mark);
         return Err(TC_ACT_OK);
-    } else if outbound == OUTBOUND_BLOCK {
-        return Err(TC_ACT_SHOT);
     }
 
     if fresh_publication && !wan_outbound_is_alive(ctx, outbound, IPPROTO_TCP, tuples.five.dst_port)
@@ -479,6 +487,7 @@ fn fast_path_decision(
     outbound: u8,
     mark: u32,
     must: bool,
+    block_drop: bool,
     mac: [u8; 6],
     handoff_pname: Option<&[u8; TASK_COMM_LEN]>,
     handoff_pid: u32,
@@ -492,7 +501,7 @@ fn fast_path_decision(
     if outbound == OUTBOUND_DIRECT && mark == 0 && (!dns || must) {
         ctx.set_mark(mark);
         return Err(TC_ACT_OK);
-    } else if outbound == OUTBOUND_BLOCK {
+    } else if outbound == OUTBOUND_BLOCK && (dns || block_drop) {
         return Err(TC_ACT_SHOT);
     }
 
@@ -638,6 +647,7 @@ fn do_tproxy_wan_egress_udp(
             outbound = (meta_raw & 0xFF) as u8;
             mark = ((meta_raw >> 8) & 0xFFFFFFFF) as u32;
             must = ((meta_raw >> 40) & 1) != 0;
+            let block_drop = (meta_raw & honk_ebpf_common::ROUTING_META_FLAG_BLOCK_DROP) != 0;
             mac.copy_from_slice(&conn_state.mac);
             handoff_pname = Some(&conn_state.pname);
             handoff_pid = conn_state.pid;
@@ -651,6 +661,7 @@ fn do_tproxy_wan_egress_udp(
                 outbound,
                 mark,
                 must,
+                block_drop,
                 mac,
                 handoff_pname,
                 handoff_pid,
@@ -698,8 +709,9 @@ fn do_tproxy_wan_egress_udp(
     decision.apply_mode_flags(flags, tuples.five.dst_port);
     outbound = decision.handoff_outbound();
     mark = decision.mark;
-    must = decision.must != 0;
-    let trace_id = if outbound == OUTBOUND_BLOCK
+    must = decision.is_must();
+    let block_drop = outbound == OUTBOUND_BLOCK && decision.is_block_drop();
+    let trace_id = if (outbound == OUTBOUND_BLOCK && (dns || block_drop))
         || (outbound == OUTBOUND_DIRECT && mark == 0 && (!dns || must))
     {
         0
@@ -713,7 +725,9 @@ fn do_tproxy_wan_egress_udp(
         let pid = pid_pname_opt.map_or(0, |pid_pname| pid_pname.pid);
         let routing_meta_flags = if outbound == OUTBOUND_DIRECT && mark == 0 {
             ROUTING_META_FLAG_OFFLOAD
-        } else if outbound != OUTBOUND_BLOCK {
+        } else if outbound == OUTBOUND_BLOCK && block_drop {
+            honk_ebpf_common::ROUTING_META_FLAG_BLOCK_DROP
+        } else if outbound != OUTBOUND_BLOCK || !dns {
             ROUTING_META_FLAG_WAN_USERSPACE
         } else {
             0
@@ -753,6 +767,7 @@ fn do_tproxy_wan_egress_udp(
         outbound,
         mark,
         must,
+        block_drop,
         mac,
         handoff_pname,
         handoff_pid,

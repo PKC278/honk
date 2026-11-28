@@ -755,6 +755,7 @@ async fn fifty_ambiguous_udp_closures_preserve_sibling_route_and_bare_exit() {
         outbound: RoutingOutbound::Simple(outbound.into()),
         priority: 0,
         must: true,
+        block_drop: false,
         mark: 0,
     })
     .into();

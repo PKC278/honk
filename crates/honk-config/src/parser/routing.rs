@@ -217,14 +217,16 @@ pub(super) fn parse_section_indexed(
                 .sub(statement.span.start + prefix.len(), statement.span.end)
                 .trim();
             value.warn_glued_hash(diagnostics);
-            let (outbound, must, mark) = parse_outbound(value, ordinal).map_err(|mut error| {
-                error.diagnostic.setting = SettingPath::new("routing").field("fallback");
-                error
-            })?;
-            // A later merged fallback replaces the whole action, including must/mark.
+            let (outbound, must, mark, block_drop) =
+                parse_outbound(value, ordinal).map_err(|mut error| {
+                    error.diagnostic.setting = SettingPath::new("routing").field("fallback");
+                    error
+                })?;
+            // A later merged fallback replaces the whole action, including must/mark/drop.
             config.default_outbound = outbound;
             config.default_must = must;
             config.default_mark = mark;
+            config.default_block_drop = block_drop;
             location(None, statement);
         } else {
             match parse_routing_rule(statement, config.rules.len(), ordinal, diagnostics) {
@@ -279,13 +281,16 @@ fn parse_routing_rule(
                 "additional arrows remain literal outbound data",
             );
     }
-    let (outbound, must, mark) = parse_outbound(right, ordinal)?;
+    let (outbound, must, mark, block_drop) = parse_outbound(right, ordinal)?;
     let mut condition = RoutingCondition::default();
     for matcher in left.split("&&").filter(|matcher| !matcher.is_empty()) {
         parse_route_matcher(&mut condition, matcher, ordinal)?;
     }
-    let complex =
-        must || mark != 0 || left.find("&&").is_some() || condition.needs_complex_display();
+    let complex = must
+        || mark != 0
+        || block_drop
+        || left.find("&&").is_some()
+        || condition.needs_complex_display();
     let rule = RoutingRule {
         name: format!("rule-{index}"),
         condition,
@@ -293,6 +298,7 @@ fn parse_routing_rule(
         priority: index as u32,
         must,
         mark,
+        block_drop,
     };
     Ok(Some((rule, complex.then(|| statement.display()))))
 }
@@ -300,7 +306,7 @@ fn parse_routing_rule(
 fn parse_outbound(
     target: Expression<'_, '_, '_>,
     ordinal: usize,
-) -> Result<(String, bool, u32), DetailedConfigError> {
+) -> Result<(String, bool, u32, bool), DetailedConfigError> {
     let invalid_options = || {
         target.error(
             "invalid-direct-options",
@@ -356,7 +362,41 @@ fn parse_outbound(
                 );
             }
         }
-        return Ok(("direct".into(), must, mark.unwrap_or(0)));
+        return Ok(("direct".into(), must, mark.unwrap_or(0), false));
+    }
+    if target.find("->").is_none()
+        && let Some(open) = target.find("(")
+        && target.sub(target.span.start, open).trim().value() == "block"
+    {
+        let invalid_block_options = || {
+            target.error(
+                "invalid-block-options",
+                "block accepts only one drop and one must option",
+                ordinal,
+            )
+        };
+        let mut parentheses = target.parentheses();
+        parentheses.next();
+        let Some((close, b')')) = parentheses.next() else {
+            return Err(invalid_block_options());
+        };
+        if parentheses.next().is_some() || !target.sub(close + 1, target.span.end).trim().is_empty()
+        {
+            return Err(invalid_block_options());
+        }
+        let options = target.sub(open + 1, close).trim();
+        let mut must = false;
+        let mut block_drop = false;
+        if !options.is_empty() {
+            for option in options.split(",") {
+                match option.unquote().value().as_ref() {
+                    "must" if !must => must = true,
+                    "drop" if !block_drop => block_drop = true,
+                    _ => return Err(invalid_block_options()),
+                }
+            }
+        }
+        return Ok(("block".into(), must, 0, block_drop));
     }
     let mut outbound = target.display();
     let must = outbound.ends_with("(must)");
@@ -364,7 +404,7 @@ fn parse_outbound(
         outbound.truncate(outbound.len() - "(must)".len());
         outbound.truncate(outbound.trim_end().len());
     }
-    Ok((outbound, must, 0))
+    Ok((outbound, must, 0, false))
 }
 
 fn parse_route_matcher(

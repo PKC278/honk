@@ -35,6 +35,10 @@ pub const ROUTING_INPUT_MAC_PRESENT: u32 = 1;
 /// Rule-mode permission captured by the static caller, never a second map read.
 pub const ROUTING_INPUT_ALLOW_DIRECT_FINALITY: u32 = 1 << 1;
 
+/// Bit flags packed into `RoutingDecision::must` to keep the 24-byte ABI unchanged.
+pub const ROUTING_DECISION_FLAG_MUST: u32 = 1 << 0;
+pub const ROUTING_DECISION_FLAG_BLOCK_DROP: u32 = 1 << 1;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoutingInput {
@@ -86,11 +90,21 @@ impl Default for RoutingDecision {
 }
 
 impl RoutingDecision {
+    #[inline(always)]
+    pub const fn is_must(&self) -> bool {
+        self.must & ROUTING_DECISION_FLAG_MUST != 0
+    }
+
+    #[inline(always)]
+    pub const fn is_block_drop(&self) -> bool {
+        self.must & ROUTING_DECISION_FLAG_BLOCK_DROP != 0
+    }
+
     /// Preserve an unresolved direct decision as a userspace routing request.
     #[inline(always)]
     pub fn handoff_outbound(&self) -> u8 {
         if self.outbound == crate::OutboundIndex::Direct as u32
-            && self.must == 0
+            && !self.is_must()
             && self.domain_final == 0
         {
             crate::OutboundIndex::ControlPlaneRouting as u8
@@ -108,7 +122,7 @@ impl RoutingDecision {
     pub fn apply_mode_flags(&mut self, flags: u32, dst_port: u16) {
         if flags & crate::DATAPATH_FLAG_OFFLOAD_ALL == 0
             || dst_port == 53
-            || self.must != 0
+            || self.is_must()
             || self.outbound == crate::OutboundIndex::Block as u32
         {
             return;
@@ -560,5 +574,45 @@ mod normalization_tests {
         check(&[0xf0, 0x90, 0x80, 0x80]);
         check(&[0xf4, 0x8f, 0xbf, 0xbf]);
         check(&[0xed, 0xa0, 0x80]);
+    }
+
+    #[test]
+    fn routing_decision_flags_distinguish_must_and_block_drop() {
+        use super::{
+            ROUTING_DECISION_FLAG_BLOCK_DROP, ROUTING_DECISION_FLAG_MUST, RoutingDecision,
+        };
+
+        let mut plain_block = RoutingDecision {
+            outbound: crate::OutboundIndex::Block as u32,
+            must: 0,
+            ..Default::default()
+        };
+        assert!(!plain_block.is_must());
+        assert!(!plain_block.is_block_drop());
+        plain_block.apply_mode_flags(crate::DATAPATH_FLAG_OFFLOAD_ALL, 443);
+        assert_eq!(plain_block.outbound, crate::OutboundIndex::Block as u32);
+        assert!(!plain_block.is_block_drop());
+
+        let mut drop_block = RoutingDecision {
+            outbound: crate::OutboundIndex::Block as u32,
+            must: ROUTING_DECISION_FLAG_BLOCK_DROP,
+            ..Default::default()
+        };
+        assert!(!drop_block.is_must());
+        assert!(drop_block.is_block_drop());
+        assert_eq!(
+            drop_block.handoff_outbound(),
+            crate::OutboundIndex::Block as u8
+        );
+        drop_block.apply_mode_flags(crate::DATAPATH_FLAG_OFFLOAD_ALL, 443);
+        assert!(drop_block.is_block_drop());
+
+        let must_drop = RoutingDecision {
+            outbound: crate::OutboundIndex::Block as u32,
+            must: ROUTING_DECISION_FLAG_MUST | ROUTING_DECISION_FLAG_BLOCK_DROP,
+            ..Default::default()
+        };
+        assert!(must_drop.is_must());
+        assert!(must_drop.is_block_drop());
     }
 }

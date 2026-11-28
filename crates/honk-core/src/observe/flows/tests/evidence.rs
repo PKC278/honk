@@ -87,6 +87,7 @@ fn geoip_source_conditions_do_not_expand_into_false_trace_overflow() {
         name: String::new(),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
     let router = Router::from_config_with_geo_sources(

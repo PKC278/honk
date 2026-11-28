@@ -19,6 +19,7 @@ fn route(ip: &str, outbound: &str) -> RoutingRule {
         outbound: RoutingOutbound::Simple(outbound.into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }
 }
@@ -162,6 +163,7 @@ async fn implicit_quic_routes_use_data_udp_health() {
                 outbound: RoutingOutbound::Simple("proxy".into()),
                 priority: 0,
                 must: false,
+                block_drop: false,
                 mark: 0,
             }],
             "direct",
@@ -219,6 +221,7 @@ async fn implicit_udp_route_follows_tcp_carrier_health() {
                 outbound: RoutingOutbound::Simple("proxy".into()),
                 priority: 0,
                 must: false,
+                block_drop: false,
                 mark: 0,
             }],
             "direct",

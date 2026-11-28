@@ -67,6 +67,7 @@ pub struct KernelAction {
     pub must: bool,
     pub mark: u32,
     pub direct_mark_index: Option<u8>,
+    pub block_drop: bool,
 }
 
 impl KernelAction {
@@ -93,6 +94,7 @@ impl KernelAction {
             must: action.must,
             mark: action.mark.map_or(0, honk_outbound::proxy::DirectMark::get),
             direct_mark_index: action.direct_mark_index,
+            block_drop: action.block_drop,
         })
     }
 }
@@ -878,6 +880,7 @@ mod fact_sharing_tests {
                 outbound: RoutingOutbound::Simple("direct".into()),
                 priority: 0,
                 must: false,
+                block_drop: false,
                 mark: 0,
             })
             .collect();

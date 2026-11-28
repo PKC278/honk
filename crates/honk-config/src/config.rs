@@ -1027,6 +1027,17 @@ impl Config {
                     "routing mark overlaps datapath-reserved mark bits",
                 ));
             }
+            if rule.block_drop && rule.outbound.as_str() != "block" {
+                return Err(config_validation_error(
+                    source,
+                    SettingPath::new("routing")
+                        .field("rules")
+                        .index(index + 1)
+                        .field("block_drop"),
+                    "invalid-config-value",
+                    "block_drop is only valid for the block outbound",
+                ));
+            }
         }
         if self.routing.default_mark & reserved != 0 {
             return Err(config_validation_error(
@@ -1034,6 +1045,14 @@ impl Config {
                 SettingPath::new("routing").field("fallback"),
                 "invalid-config-value",
                 "routing mark overlaps datapath-reserved mark bits",
+            ));
+        }
+        if self.routing.default_block_drop && self.routing.default_outbound != "block" {
+            return Err(config_validation_error(
+                source,
+                SettingPath::new("routing").field("fallback"),
+                "invalid-config-value",
+                "default_block_drop is only valid for the block fallback",
             ));
         }
         Ok(())
@@ -1889,6 +1908,7 @@ mod builtin_nodes_tests {
             outbound: crate::routing::RoutingOutbound::Simple("direct".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         });
 
@@ -2076,6 +2096,7 @@ mod builtin_nodes_tests {
             outbound: crate::routing::RoutingOutbound::Simple(outbound.into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         }
     }
@@ -2144,5 +2165,67 @@ mod builtin_nodes_tests {
         let error = config.validate_detailed().unwrap_err();
         assert_eq!(error.diagnostic.code, "invalid-config-value");
         assert_eq!(error.diagnostic.setting.to_string(), "groups[1].name");
+    }
+
+    #[test]
+    fn test_parse_and_validate_block_drop_options() {
+        let config = crate::parser::parse_dae_config(
+            r#"
+            routing {
+                dport(443) -> block
+                dport(80) -> block(drop)
+                dport(8080) -> block(must)
+                dport(8443) -> block(drop, must)
+                fallback: block(drop)
+            }
+            "#,
+        )
+        .expect("block(drop) syntax must parse");
+        assert_eq!(config.routing.rules.len(), 4);
+        assert!(!config.routing.rules[0].block_drop);
+        assert!(!config.routing.rules[0].must);
+        assert!(config.routing.rules[1].block_drop);
+        assert!(!config.routing.rules[1].must);
+        assert!(!config.routing.rules[2].block_drop);
+        assert!(config.routing.rules[2].must);
+        assert!(config.routing.rules[3].block_drop);
+        assert!(config.routing.rules[3].must);
+        assert_eq!(config.routing.default_outbound, "block");
+        assert!(config.routing.default_block_drop);
+        assert!(config.validate().is_ok());
+
+        for invalid in [
+            "routing { dport(80) -> block(foo) }",
+            "routing { dport(80) -> block(drop, drop) }",
+            "routing { dport(80) -> block(must, must) }",
+            "routing { dport(80) -> block(drop) extra }",
+        ] {
+            let mut diagnostics = Vec::new();
+            let err = crate::parser::parse_dae_config_with_detailed_diagnostics(
+                invalid,
+                &mut diagnostics,
+            )
+            .unwrap_err();
+            assert_eq!(err.diagnostic.code, "invalid-block-options", "{invalid}");
+        }
+        assert!(crate::parser::parse_dae_config("routing { dport(80) -> block(drop }").is_err());
+
+        let mut bad_rule = Config::default();
+        let mut r = rule_to("direct");
+        r.block_drop = true;
+        bad_rule.routing.rules.push(r);
+        let err = bad_rule.validate_detailed().unwrap_err();
+        assert_eq!(err.diagnostic.code, "invalid-config-value");
+        assert_eq!(
+            err.diagnostic.setting.to_string(),
+            "routing.rules[1].block_drop"
+        );
+
+        let mut bad_fallback = Config::default();
+        bad_fallback.routing.default_outbound = "direct".into();
+        bad_fallback.routing.default_block_drop = true;
+        let err = bad_fallback.validate_detailed().unwrap_err();
+        assert_eq!(err.diagnostic.code, "invalid-config-value");
+        assert_eq!(err.diagnostic.setting.to_string(), "routing.fallback");
     }
 }

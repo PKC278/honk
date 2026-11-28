@@ -311,6 +311,7 @@ async fn udp_cold_retry_rechecks_route_for_alternate_address() {
                 outbound: RoutingOutbound::Simple(node.name.clone()),
                 priority: 0,
                 must: false,
+                block_drop: false,
                 mark: 0,
             }],
             "direct",
@@ -389,6 +390,7 @@ async fn doh3_explicit_udp443_refusal_stops_resolved_route_fallback() {
         outbound: RoutingOutbound::Simple(outbound.into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     };
     let traffic = Arc::new(tokio::sync::RwLock::new(

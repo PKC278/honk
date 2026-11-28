@@ -242,6 +242,7 @@ fn port_plan(port: u16, outbound: &str, must: bool) -> anyhow::Result<RoutingPus
             outbound: honk_config::routing::RoutingOutbound::Simple(outbound.into()),
             priority: 0,
             must,
+            block_drop: false,
             mark: 0,
         });
     let router = Router::new(&config.routing.rules, &config.routing.default_outbound)?;

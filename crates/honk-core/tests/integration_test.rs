@@ -73,6 +73,7 @@ fn test_router_domain_suffix_routing() {
             outbound: routing::RoutingOutbound::Simple("us-proxy".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         },
         routing::RoutingRule {
@@ -84,6 +85,7 @@ fn test_router_domain_suffix_routing() {
             outbound: routing::RoutingOutbound::Simple("direct".into()),
             priority: 10,
             must: false,
+            block_drop: false,
             mark: 0,
         },
     ];
@@ -148,6 +150,7 @@ fn test_router_ip_cidr_routing() {
         outbound: routing::RoutingOutbound::Simple("direct".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
 
@@ -463,6 +466,7 @@ async fn test_merge_subscription_nodes_full_pipeline() {
         outbound: routing::RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
     let rules = config.routing.rules.clone();
@@ -578,6 +582,7 @@ fn test_routing_edge_cases() {
         outbound: routing::RoutingOutbound::Simple("proxy".into()),
         priority: 0,
         must: false,
+        block_drop: false,
         mark: 0,
     }];
     let router = Router::new(&rules, "direct").unwrap();

@@ -81,6 +81,7 @@ fn encode_action(encoder: &mut Encoder<'_>, action: &RouteAction) {
     encoder.string(&action.outbound);
     encoder.bool(action.must);
     encoder.u32(action.mark.map_or(0, honk_outbound::proxy::DirectMark::get));
+    encoder.bool(action.block_drop);
 }
 
 fn encode_condition(encoder: &mut Encoder<'_>, condition: &CompiledCondition) {
@@ -185,6 +186,7 @@ mod tests {
             action: RouteAction {
                 outbound: "direct".into(),
                 must: false,
+                block_drop: false,
                 mark: None,
                 direct_mark_index: None,
             },
@@ -195,6 +197,7 @@ mod tests {
         let fallback = RouteAction {
             outbound: "direct".into(),
             must: false,
+            block_drop: false,
             mark: None,
             direct_mark_index: None,
         };
@@ -299,6 +302,10 @@ mod tests {
                 ..plain.clone()
             },
             RouteAction {
+                block_drop: true,
+                ..plain.clone()
+            },
+            RouteAction {
                 mark: honk_outbound::proxy::DirectMark::new(7),
                 ..plain.clone()
             },
@@ -328,6 +335,7 @@ mod tests {
             outbound: RoutingOutbound::Simple("direct".into()),
             priority: 0,
             must: false,
+            block_drop: false,
             mark: 0,
         };
         let first =

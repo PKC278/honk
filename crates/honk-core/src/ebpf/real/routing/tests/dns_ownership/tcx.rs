@@ -17,7 +17,9 @@ fn deferred_ingress_executes_generation_current_at_commit() {
             ip: vec![dst.to_string()],
             ..Default::default()
         };
-        let blocked = compile(&[rule("original-policy", condition.clone(), "block", 0, true)]);
+        let mut blocked_rule = rule("original-policy", condition.clone(), "block", 0, true);
+        blocked_rule.block_drop = true;
+        let blocked = compile(&[blocked_rule]);
         backend.publish_routing_plan(&blocked, &[]).unwrap();
         let prepared = backend
             .prepare_tc_programs(&[TcProgram::LanIngressL3])

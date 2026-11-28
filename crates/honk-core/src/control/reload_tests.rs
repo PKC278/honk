@@ -4913,6 +4913,7 @@ async fn manager_only_reload_keeps_the_compiled_groups_numeric_slots() -> anyhow
         outbound: RoutingOutbound::Simple("direct".into()),
         priority: 0,
         must: true,
+        block_drop: false,
         mark: DNS_MARK,
     });
     let backend = MockEbpfBackend::new();

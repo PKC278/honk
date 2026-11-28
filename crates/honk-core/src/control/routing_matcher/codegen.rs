@@ -14,7 +14,8 @@ use aya_obj::generated::{
 use honk_ebpf_common::{
     KernelRouteOutput, ROUTE_FACT_PRESENT_SHIFT, ROUTE_TRACE_COMPLETE, ROUTE_TRACE_ENABLED,
     ROUTE_TRACE_MATCHED, ROUTE_TRACE_NOT_MATCHED, ROUTE_TRACE_OVERFLOW, ROUTE_TRACE_VALUES,
-    ROUTE_TRACE_VERSION, ROUTE_TRACE_WORDS, ROUTING_FACT_CAPACITY, ROUTING_FEATURE_DOMAIN,
+    ROUTE_TRACE_VERSION, ROUTE_TRACE_WORDS, ROUTING_DECISION_FLAG_BLOCK_DROP,
+    ROUTING_DECISION_FLAG_MUST, ROUTING_FACT_CAPACITY, ROUTING_FEATURE_DOMAIN,
     ROUTING_FEATURE_DOMAIN_REROUTE, ROUTING_FEATURE_PROCESS, ROUTING_INPUT_ALLOW_DIRECT_FINALITY,
     ROUTING_INPUT_MAC_PRESENT, ROUTING_PROCESS_MAX_LEN, RoutingDecision, RoutingInput,
 };
@@ -48,6 +49,7 @@ const INPUT_DST_PORT: i16 = std::mem::offset_of!(RoutingInput, dst_port) as i16;
 const INPUT_PROTO: i16 = std::mem::offset_of!(RoutingInput, l4proto) as i16;
 const INPUT_VERSION: i16 = std::mem::offset_of!(RoutingInput, ip_version) as i16;
 const INPUT_DSCP: i16 = std::mem::offset_of!(RoutingInput, dscp) as i16;
+const INPUT_IS_WAN: i16 = std::mem::offset_of!(RoutingInput, is_wan) as i16;
 const INPUT_PNAME_LEN: i16 = std::mem::offset_of!(RoutingInput, pname_len) as i16;
 const INPUT_FLAGS: i16 = std::mem::offset_of!(RoutingInput, flags) as i16;
 const OUTBOUND: i16 = std::mem::offset_of!(RoutingDecision, outbound) as i16;
@@ -402,8 +404,17 @@ fn emit_action(
     if rule_id.is_some() || action.mark != 0 {
         asm.st_imm(R7, MARK, action.mark as i32)?;
     }
-    if rule_id.is_some() || action.must {
-        asm.st_imm(R7, MUST, action.must as i32)?;
+    let must_flags = if action.must {
+        ROUTING_DECISION_FLAG_MUST
+    } else {
+        0
+    } | if action.block_drop {
+        ROUTING_DECISION_FLAG_BLOCK_DROP
+    } else {
+        0
+    };
+    if rule_id.is_some() || must_flags != 0 {
+        asm.st_imm(R7, MUST, must_flags as i32)?;
     }
     if let Some(id) = rule_id {
         asm.st_imm(R7, RULE_ID, id as i32)?;
@@ -523,6 +534,11 @@ fn emit_condition(
     fail: Label,
     fds: &RoutingMapFds,
 ) -> anyhow::Result<()> {
+    if matches!(&condition.predicate, KernelPredicate::ProcessName(_)) {
+        // LAN traffic has no process metadata; skip the whole rule even when negated.
+        asm.ldx_w(R0, R6, INPUT_IS_WAN)?;
+        asm.jump(BPF_JEQ, R0, 0, fail)?;
+    }
     let on_true = if condition.not { fail } else { pass };
     let on_false = if condition.not { pass } else { fail };
     emit_predicate(asm, &condition.predicate, on_true, on_false, fds)
@@ -714,33 +730,18 @@ fn emit_process_names(
     on_true: Label,
     on_false: Label,
 ) -> anyhow::Result<()> {
+    asm.ldx_w(R4, R6, INPUT_PNAME_LEN)?;
     for bytes in names {
-        let next_name = asm.label();
-        asm.ldx_w(R4, R6, INPUT_PNAME_LEN)?;
         if bytes.is_empty() {
-            asm.jump(BPF_JNE, R4, 0, on_true)?;
             continue;
         }
-        let long = asm.label();
-        asm.jump(BPF_JGE, R4, bytes.len() as i32, long)?;
-        asm.ja(next_name)?;
-        asm.bind(long);
-        // Input pname is bounded to ROUTING_PROCESS_MAX_LEN bytes. Each
-        // candidate offset is checked against pname_len before reading, so
-        // missing bytes never become ordinary zeroes.
-        for offset in 0..=(ROUTING_PROCESS_MAX_LEN.saturating_sub(bytes.len())) {
-            let next = asm.label();
-            let enough = asm.label();
-            asm.jump(BPF_JGE, R4, (offset + bytes.len()) as i32, enough)?;
-            asm.ja(next)?;
-            asm.bind(enough);
-            for (byte_index, byte) in bytes.iter().enumerate() {
-                asm.ldx_b(R5, R6, INPUT_PNAME + offset as i16 + byte_index as i16)?;
-                asm.jump(BPF_JNE, R5, *byte as i32, next)?;
-            }
-            asm.ja(on_true)?;
-            asm.bind(next);
+        let next_name = asm.label();
+        asm.jump(BPF_JNE, R4, bytes.len() as i32, next_name)?;
+        for (byte_index, byte) in bytes.iter().enumerate() {
+            asm.ldx_b(R5, R6, INPUT_PNAME + byte_index as i16)?;
+            asm.jump(BPF_JNE, R5, *byte as i32, next_name)?;
         }
+        asm.ja(on_true)?;
         asm.bind(next_name);
     }
     asm.ja(on_false)?;
