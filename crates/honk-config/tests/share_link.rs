@@ -116,6 +116,7 @@ fn serialization_golden_node() -> Node {
         address: "edge.example:443".into(),
         host: "edge.example".into(),
         port: 443,
+        tfo: false,
         outbound: honk_config::node::OutboundConfig::Vless(honk_config::node::VlessConfig {
             uuid: Some("00000000-0000-0000-0000-000000000001".into()),
             encryption: Some("none".into()),
@@ -2739,4 +2740,64 @@ fn detailed_share_link_validation_preserves_intrinsic_cause() {
             .to_string()
             .contains("VLESS flow requires TLS or REALITY")
     );
+}
+
+#[test]
+fn share_link_and_wire_tfo_options_and_identity() {
+    use base64::Engine as _;
+
+    let plain = Node::from_share_link("trojan://secret@example.com:443#n1").unwrap();
+    assert!(!plain.tfo);
+    let plain_json = serde_json::to_value(&plain).unwrap();
+    assert!(plain_json.get("tfo").is_none());
+
+    for link in [
+        "trojan://secret@example.com:443?tfo=true#n1",
+        "trojan://secret@example.com:443?tfo=1#n1",
+        "trojan://secret@example.com:443?tfo#n1",
+        "trojan://secret@example.com:443?tfo=true&tfo=1#n1",
+    ] {
+        let node = Node::from_share_link(link).unwrap();
+        assert!(node.tfo, "{link}");
+        assert_eq!(node.id, plain.id, "{link}");
+        let encoded = serde_json::to_value(&node).unwrap();
+        assert_eq!(encoded.get("tfo"), Some(&serde_json::json!(true)));
+        let decoded: Node = serde_json::from_value(encoded).unwrap();
+        assert!(decoded.tfo);
+        assert_eq!(decoded.derive_id(), node.id);
+    }
+
+    for link in [
+        "trojan://secret@example.com:443?tfo=false#n1",
+        "trojan://secret@example.com:443?tfo=0#n1",
+    ] {
+        let node = Node::from_share_link(link).unwrap();
+        assert!(!node.tfo, "{link}");
+        assert_eq!(node.id, plain.id, "{link}");
+    }
+
+    for invalid in [
+        "trojan://secret@example.com:443?tfo=maybe#n1",
+        "trojan://secret@example.com:443?tfo=true&tfo=false#n1",
+    ] {
+        assert!(Node::from_share_link(invalid).is_err(), "{invalid}");
+    }
+
+    let vmess_payload = serde_json::json!({
+        "v": "2",
+        "ps": "vm-tfo",
+        "add": "example.com",
+        "port": 443,
+        "id": "b831381d-6324-4d53-ad4f-8cda48b30811",
+        "net": "tcp",
+        "tls": "tls",
+        "tfo": true
+    })
+    .to_string();
+    let vmess_link = format!(
+        "vmess://{}",
+        base64::engine::general_purpose::STANDARD.encode(vmess_payload)
+    );
+    let vmess = Node::from_share_link(&vmess_link).unwrap();
+    assert!(vmess.tfo);
 }

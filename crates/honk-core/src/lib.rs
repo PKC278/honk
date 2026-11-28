@@ -458,7 +458,9 @@ pub async fn handle_clash_command(cli: &Cli) -> anyhow::Result<()> {
 
             let start = std::time::Instant::now();
             let timeout = Duration::from_secs(5);
-            match honk_outbound::util::connect_outbound(&addr, timeout).await {
+            match honk_outbound::util::connect_outbound_with_tfo(&addr, timeout, target_node.tfo)
+                .await
+            {
                 Ok(stream) => {
                     let elapsed = start.elapsed();
                     drop(stream);

@@ -33,4 +33,7 @@ pub use proxy::{
     WarmableOutbound,
 };
 pub use shared_error::SharedError;
-pub use util::{connect_marked, connect_marked_addr, connect_outbound, udp_marked_bind};
+pub use util::{
+    connect_marked, connect_marked_addr, connect_outbound, connect_outbound_with_tfo,
+    udp_marked_bind,
+};

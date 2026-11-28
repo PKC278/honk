@@ -75,10 +75,30 @@ fn apply_tcp_keepalive(socket: &socket2::Socket) -> io::Result<()> {
     socket.set_tcp_keepalive(&keepalive)
 }
 
+#[cfg(target_os = "linux")]
+fn apply_tcp_fastopen(socket: &socket2::Socket) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+
+    let enable: libc::c_int = 1;
+    let rc = unsafe {
+        libc::setsockopt(
+            socket.as_raw_fd(),
+            libc::IPPROTO_TCP,
+            libc::TCP_FASTOPEN_CONNECT,
+            (&raw const enable).cast::<libc::c_void>(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Create a nonblocking TCP socket for `addr`, nodelay + keepalive tuned,
 /// optionally `SO_MARK`ed so the eBPF datapath treats it as control-plane
 /// traffic and does not re-route it.
-fn new_tcp_socket(addr: &SocketAddr, mark: Option<u32>) -> io::Result<socket2::Socket> {
+fn new_tcp_socket(addr: &SocketAddr, mark: Option<u32>, tfo: bool) -> io::Result<socket2::Socket> {
     let domain = if addr.is_ipv4() {
         socket2::Domain::IPV4
     } else {
@@ -94,7 +114,12 @@ fn new_tcp_socket(addr: &SocketAddr, mark: Option<u32>) -> io::Result<socket2::S
             set_mark_best_effort(&socket, mark)?;
         }
         apply_tcp_keepalive(&socket)?;
+        if tfo {
+            apply_tcp_fastopen(&socket)?;
+        }
     }
+    #[cfg(not(target_os = "linux"))]
+    let _ = tfo;
     Ok(socket)
 }
 
@@ -106,7 +131,7 @@ pub async fn connect_marked_addr(
     mark: Option<u32>,
     connect_timeout: Duration,
 ) -> io::Result<TcpStream> {
-    connect_marked_addr_observed(addr, mark, connect_timeout, false).await
+    connect_marked_addr_observed(addr, mark, connect_timeout, false, false).await
 }
 
 async fn connect_marked_addr_observed(
@@ -114,12 +139,13 @@ async fn connect_marked_addr_observed(
     mark: Option<u32>,
     connect_timeout: Duration,
     proxy: bool,
+    tfo: bool,
 ) -> io::Result<TcpStream> {
     use crate::runtime::flow_observation::{
         ResolutionLocation, TransportAttempt, TransportError, TransportStatus,
     };
     let mut attempt = TransportAttempt::start(Some(addr), ResolutionLocation::Unknown);
-    let result = connect_marked_addr_inner(addr, mark, connect_timeout, proxy).await;
+    let result = connect_marked_addr_inner(addr, mark, connect_timeout, proxy, tfo).await;
     if let Some(attempt) = &mut attempt {
         attempt.finish(
             if result.is_ok() {
@@ -142,8 +168,9 @@ async fn connect_marked_addr_inner(
     mark: Option<u32>,
     connect_timeout: Duration,
     proxy: bool,
+    tfo: bool,
 ) -> io::Result<TcpStream> {
-    let socket = new_tcp_socket(&addr, mark)?;
+    let socket = new_tcp_socket(&addr, mark, tfo)?;
     let connect_error = |error: io::Error| {
         if proxy
             && matches!(
@@ -191,7 +218,7 @@ pub async fn connect_marked(
     mark: Option<u32>,
     connect_timeout: Duration,
 ) -> io::Result<TcpStream> {
-    connect_marked_inner(addr, mark, connect_timeout, false).await
+    connect_marked_inner(addr, mark, connect_timeout, false, false).await
 }
 
 async fn connect_marked_inner(
@@ -199,6 +226,7 @@ async fn connect_marked_inner(
     mark: Option<u32>,
     connect_timeout: Duration,
     proxy: bool,
+    tfo: bool,
 ) -> io::Result<TcpStream> {
     // Server hostnames are resolved through the bootstrap resolver when one
     // is configured, so proxy-server DNS does not depend on the regular
@@ -228,7 +256,7 @@ async fn connect_marked_inner(
             if let Some(selection) = selection {
                 selection.selected_ip(addr.ip());
             }
-            connect_marked_addr_observed(addr, mark, connect_timeout, proxy).await
+            connect_marked_addr_observed(addr, mark, connect_timeout, proxy, tfo).await
         }
     })
     .await
@@ -261,20 +289,34 @@ pub async fn connect_marked_resolved(
 
 /// Connect to a proxy server from the control plane, bypassing eBPF re-routing.
 pub async fn connect_outbound(addr: &str, connect_timeout: Duration) -> io::Result<TcpStream> {
-    connect_marked(addr, Some(bypass_mark()), connect_timeout).await
+    connect_outbound_with_tfo(addr, connect_timeout, false).await
 }
 
-/// Connect to a fresh proxy endpoint with socket failure provenance.
-pub(crate) async fn connect_proxy(addr: &str, connect_timeout: Duration) -> io::Result<TcpStream> {
-    connect_marked_inner(addr, Some(bypass_mark()), connect_timeout, true).await
+/// Connect to a proxy server from the control plane with optional TCP Fast Open.
+pub async fn connect_outbound_with_tfo(
+    addr: &str,
+    connect_timeout: Duration,
+    tfo: bool,
+) -> io::Result<TcpStream> {
+    connect_marked_inner(addr, Some(bypass_mark()), connect_timeout, false, tfo).await
 }
 
-/// Connect to an already-resolved proxy endpoint with socket failure provenance.
-pub(crate) async fn connect_proxy_addr(
+/// Connect to a fresh proxy endpoint with socket failure provenance and optional TCP Fast Open.
+pub(crate) async fn connect_proxy_with_tfo(
+    addr: &str,
+    connect_timeout: Duration,
+    tfo: bool,
+) -> io::Result<TcpStream> {
+    connect_marked_inner(addr, Some(bypass_mark()), connect_timeout, true, tfo).await
+}
+
+/// Connect to an already-resolved proxy endpoint with socket failure provenance and optional TCP Fast Open.
+pub(crate) async fn connect_proxy_addr_with_tfo(
     addr: SocketAddr,
     connect_timeout: Duration,
+    tfo: bool,
 ) -> io::Result<TcpStream> {
-    connect_marked_addr_observed(addr, Some(bypass_mark()), connect_timeout, true).await
+    connect_marked_addr_observed(addr, Some(bypass_mark()), connect_timeout, true, tfo).await
 }
 
 /// Bind a UDP socket with `SO_MARK` set so the local eBPF datapath treats it
@@ -319,4 +361,36 @@ pub(crate) fn marked_udp_socket_with_mark(
 /// [`marked_udp_socket`] as a tokio socket.
 pub async fn udp_marked_bind(bind_addr: SocketAddr) -> io::Result<tokio::net::UdpSocket> {
     tokio::net::UdpSocket::from_std(marked_udp_socket(bind_addr)?)
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::new_tcp_socket;
+    use std::net::SocketAddr;
+    use std::os::fd::AsRawFd;
+
+    fn tcp_fastopen_connect_enabled(socket: &socket2::Socket) -> libc::c_int {
+        let mut value: libc::c_int = 0;
+        let mut len = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+        let rc = unsafe {
+            libc::getsockopt(
+                socket.as_raw_fd(),
+                libc::IPPROTO_TCP,
+                libc::TCP_FASTOPEN_CONNECT,
+                (&raw mut value).cast::<libc::c_void>(),
+                &raw mut len,
+            )
+        };
+        assert_eq!(rc, 0, "getsockopt(TCP_FASTOPEN_CONNECT) failed");
+        value
+    }
+
+    #[test]
+    fn new_tcp_socket_sets_tcp_fastopen_connect_when_requested() {
+        let addr: SocketAddr = "127.0.0.1:443".parse().unwrap();
+        let off = new_tcp_socket(&addr, None, false).unwrap();
+        assert_eq!(tcp_fastopen_connect_enabled(&off), 0);
+        let on = new_tcp_socket(&addr, None, true).unwrap();
+        assert_eq!(tcp_fastopen_connect_enabled(&on), 1);
+    }
 }

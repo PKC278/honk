@@ -370,7 +370,8 @@ impl Socks5Handler {
     ) -> anyhow::Result<(UdpSocket, SocketAddr, TcpStream)> {
         let addr = format!("{}:{}", node.host(), node.port);
         debug!("SOCKS5 UDP: connecting control channel to {}", addr);
-        let mut control = crate::util::connect_outbound(&addr, connect_timeout).await?;
+        let mut control =
+            crate::util::connect_outbound_with_tfo(&addr, connect_timeout, node.tfo).await?;
         let config = node.socks5().unwrap();
         let relay_addr = Self::udp_associate(
             &mut control,
@@ -670,7 +671,7 @@ impl TcpOutbound for Socks5Handler {
     ) -> anyhow::Result<ProxyStream> {
         let addr = format!("{}:{}", node.host(), node.port);
         debug!("SOCKS5: connecting to {} for target {}", addr, target);
-        let stream = crate::util::connect_proxy(&addr, connect_timeout).await?;
+        let stream = crate::util::connect_proxy_with_tfo(&addr, connect_timeout, node.tfo).await?;
         self.dial_with_tcp(node, target, target_domain, stream, connect_timeout)
             .await
     }

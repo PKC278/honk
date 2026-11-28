@@ -98,6 +98,7 @@ pub(super) fn parse_query(
                     | "security"
                     | "tls"
                     | "udp"
+                    | "tfo"
             )
             && query.get(&key).is_some_and(|previous| previous != &value)
         {
@@ -615,6 +616,38 @@ fn udp_permission(query: &Query) -> Result<Option<bool>, &'static str> {
         }),
         "conflicting udp parameters",
     )
+}
+
+pub(super) fn apply_tfo(
+    node: &mut Node,
+    query: &Query,
+    source: &SourceRef,
+) -> Result<(), DetailedConfigError> {
+    let parsed = coalesce_equal(
+        query.values("tfo").map(|value| {
+            let trimmed = value.trim();
+            if trimmed.is_empty() || trimmed == "1" || trimmed.eq_ignore_ascii_case("true") {
+                Ok(Some(true))
+            } else if trimmed == "0" || trimmed.eq_ignore_ascii_case("false") {
+                Ok(Some(false))
+            } else {
+                Err("tfo must be 1/true or 0/false")
+            }
+        }),
+        "conflicting tfo parameters",
+    )
+    .map_err(|_| {
+        query_error(
+            source,
+            &["tfo"],
+            "invalid-config-value",
+            "tfo must be 1/true or 0/false; repeated values must agree",
+        )
+    })?;
+    if let Some(enabled) = parsed {
+        node.tfo = enabled;
+    }
+    Ok(())
 }
 
 fn apply_vless(

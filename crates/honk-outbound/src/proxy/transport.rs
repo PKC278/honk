@@ -202,7 +202,7 @@ pub(crate) async fn maybe_tls_wrap_concrete(
             }
             None => {
                 let addr = format!("{}:{}", node.host(), node.port);
-                crate::util::connect_proxy(&addr, connect_timeout).await
+                crate::util::connect_proxy_with_tfo(&addr, connect_timeout, node.tfo).await
             }
         }
     };
@@ -233,9 +233,12 @@ pub(crate) async fn maybe_tls_wrap_concrete(
                             )
                             .into());
                         }
-                        let tcp =
-                            crate::util::connect_proxy_addr(peer, connect_timeout.min(remaining))
-                                .await?;
+                        let tcp = crate::util::connect_proxy_addr_with_tfo(
+                            peer,
+                            connect_timeout.min(remaining),
+                            node.tfo,
+                        )
+                        .await?;
                         let tcp = ObservedTcp::new(tcp);
                         crate::reality::reality_connect_with_key_shares(
                             tcp, &reality, chrome, false, alpn,

@@ -46,6 +46,7 @@ struct ProxySource {
     name: String,
     server: String,
     port: u16,
+    tfo: bool,
     udp: Option<bool>,
     tls_explicit: Option<bool>,
     tls_enabled: bool,
@@ -281,6 +282,7 @@ fn validate_source(mapping: &Mapping) -> Result<ProxySource, &'static str> {
     let name = yaml_text_alias(mapping, &["name"])?
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| format!("{proxy_type}-{server}:{port}"));
+    let tfo = yaml_bool_alias(mapping, &["tfo"])?.unwrap_or(false);
     let tls_explicit = yaml_bool_alias(mapping, &["tls"])?;
     let mandatory_tls = matches!(
         protocol,
@@ -300,6 +302,7 @@ fn validate_source(mapping: &Mapping) -> Result<ProxySource, &'static str> {
         name,
         server,
         port,
+        tfo,
         udp,
         tls_explicit,
         tls_enabled,
@@ -697,6 +700,7 @@ pub(super) fn parse_clash_proxy(
         name,
         server,
         port,
+        tfo,
         udp,
         tls_explicit,
         tls_enabled,
@@ -706,6 +710,7 @@ pub(super) fn parse_clash_proxy(
         address: format!("{server}:{port}"),
         host: server,
         port,
+        tfo,
         outbound: OutboundConfig::from_protocol(protocol),
         subscription_id,
         ..Default::default()
@@ -764,5 +769,35 @@ proxies:
         assert_eq!(nodes.len(), 1);
         assert_eq!(nodes[0].name, "equivalent-integers");
         assert_eq!(nodes[0].hysteria2().unwrap().quic.mtu, Some(1200));
+    }
+
+    #[test]
+    fn clash_import_parses_tfo_option() {
+        let subscription = Subscription {
+            sub_type: SubscriptionType::Clash,
+            ..Default::default()
+        };
+        let nodes = parse_subscription_content(
+            &subscription,
+            r#"
+proxies:
+  - name: with-tfo
+    type: trojan
+    server: tfo.example
+    port: 443
+    password: secret
+    tfo: true
+  - name: without-tfo
+    type: trojan
+    server: tfo.example
+    port: 8443
+    password: secret
+"#,
+        )
+        .unwrap();
+
+        assert_eq!(nodes.len(), 2);
+        assert!(nodes[0].tfo);
+        assert!(!nodes[1].tfo);
     }
 }

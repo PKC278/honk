@@ -187,6 +187,8 @@ struct FlatNode {
     #[serde(default)]
     hops: Vec<String>,
     #[serde(default)]
+    tfo: bool,
+    #[serde(default)]
     mark: Option<u32>,
     #[serde(default)]
     tags: Vec<String>,
@@ -723,6 +725,7 @@ impl FlatNode {
             host: flat.host,
             port: flat.port,
             outbound,
+            tfo: flat.tfo,
             mark: flat.mark,
             tags: flat.tags,
             subscription_id: flat.subscription_id,
@@ -812,6 +815,8 @@ struct WireOptions<'a> {
     anytls_idle_session_timeout: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hops: Option<&'a [String]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tfo: Option<bool>,
     mark: Option<u32>,
     tags: &'a [String],
     subscription_id: Option<uuid::Uuid>,
@@ -854,6 +859,7 @@ impl<'a> WireOptions<'a> {
             port: node.port,
             vless_mode: (node.protocol() != NodeProtocol::VLess).then_some("legacy"),
             transport: "tcp",
+            tfo: node.tfo.then_some(true),
             mark: node.mark,
             tags: &node.tags,
             subscription_id: node.subscription_id,

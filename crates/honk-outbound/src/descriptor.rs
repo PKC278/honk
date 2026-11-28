@@ -45,8 +45,15 @@ fn always(_: &Node) -> bool {
     true
 }
 
+/// Bare TCP preconnect performs a standard 3-way handshake with no initial
+/// payload, so nodes opting into TCP Fast Open must dial cold to carry the
+/// protocol's opening flight on the SYN packet.
+fn bare_tcp_without_tfo(node: &Node) -> bool {
+    !node.tfo
+}
+
 fn stream_pool_bare_tcp(node: &Node) -> bool {
-    !node.is_xhttp()
+    bare_tcp_without_tfo(node) && !node.is_xhttp()
 }
 
 fn stream_supports_warm(node: &Node, requirement: WarmRequirement) -> bool {
@@ -102,7 +109,7 @@ static DESCRIPTORS: &[ProtocolDescriptor] = &[
         protocol: NodeProtocol::SS,
         supports_udp: always,
         pool_ready_streams: never,
-        pool_bare_tcp: always,
+        pool_bare_tcp: bare_tcp_without_tfo,
         supports_warm: no_warm,
         generation_runtime: GenerationRuntime::None,
         share_link_schemes: &["ss"],
@@ -142,7 +149,7 @@ static DESCRIPTORS: &[ProtocolDescriptor] = &[
         protocol: NodeProtocol::Socks5,
         supports_udp: always,
         pool_ready_streams: always,
-        pool_bare_tcp: always,
+        pool_bare_tcp: bare_tcp_without_tfo,
         supports_warm: no_warm,
         generation_runtime: GenerationRuntime::None,
         share_link_schemes: &["socks5", "socks4", "socks4a"],
@@ -408,6 +415,26 @@ mod tests {
                 _ => {}
             }
             assert!(!descriptor.supports_warm(&node, WarmRequirement::Udp));
+        }
+    }
+
+    #[test]
+    fn tfo_nodes_disable_bare_tcp_pooling() {
+        for protocol in [
+            NodeProtocol::SS,
+            NodeProtocol::Socks5,
+            NodeProtocol::Trojan,
+            NodeProtocol::VMess,
+            NodeProtocol::VLess,
+        ] {
+            let mut node = Node {
+                outbound: honk_config::node::OutboundConfig::from_protocol(protocol),
+                ..Default::default()
+            };
+            let descriptor = descriptor(protocol);
+            assert!((descriptor.pool_bare_tcp)(&node), "{protocol:?}");
+            node.tfo = true;
+            assert!(!(descriptor.pool_bare_tcp)(&node), "{protocol:?}");
         }
     }
 

@@ -167,6 +167,7 @@ impl Node {
             source,
             emit,
         )?;
+        options::apply_tfo(&mut node, &query, source)?;
         Ok(node)
     }
 }
@@ -313,6 +314,8 @@ struct VmessLinkJson {
     net: Option<String>,
     #[serde(default)]
     udp_over_tcp: bool,
+    #[serde(default)]
+    tfo: Option<serde_json::Value>,
     /// Legacy header type; XHTTP exporters use this field for the mode.
     r#type: Option<String>,
     /// HTTP host for WS/XHTTP; lower-priority TLS SNI on other transports.
@@ -396,10 +399,13 @@ impl VmessLinkJson {
                 _ => {}
             }
         }
+        let tfo = json_bool(self.tfo.take())
+            .map_err(|_| ConfigError::Parse("invalid vmess link: invalid tfo value".into()))?;
         let node = Node {
             host: host.clone(),
             address: format!("{}:{}", host, port),
             port,
+            tfo,
             name: self
                 .ps
                 .filter(|name| !name.is_empty())
@@ -431,6 +437,27 @@ fn json_port(value: Option<serde_json::Value>) -> Option<u16> {
         serde_json::Value::Number(n) => n.as_u64().and_then(|v| u16::try_from(v).ok()),
         serde_json::Value::String(s) => s.trim().parse().ok(),
         _ => None,
+    }
+}
+
+fn json_bool(value: Option<serde_json::Value>) -> Result<bool, ()> {
+    match value {
+        None | Some(serde_json::Value::Null) => Ok(false),
+        Some(serde_json::Value::Bool(v)) => Ok(v),
+        Some(serde_json::Value::Number(n)) if n.as_u64() == Some(1) => Ok(true),
+        Some(serde_json::Value::Number(n)) if n.as_u64() == Some(0) => Ok(false),
+        Some(serde_json::Value::String(s)) => {
+            let trimmed = s.trim();
+            if trimmed == "1" || trimmed.eq_ignore_ascii_case("true") {
+                Ok(true)
+            } else if trimmed.is_empty() || trimmed == "0" || trimmed.eq_ignore_ascii_case("false")
+            {
+                Ok(false)
+            } else {
+                Err(())
+            }
+        }
+        _ => Err(()),
     }
 }
 
