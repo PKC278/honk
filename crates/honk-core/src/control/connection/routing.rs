@@ -234,6 +234,47 @@ impl ControlPlaneHandle {
                 .unwrap_or(true)
     }
 
+    #[cfg(feature = "native-api")]
+    fn rule_expression_for_match(
+        router: &crate::routing::Router,
+        matched: Option<&crate::routing::RouteMatch<'_>>,
+    ) -> String {
+        match matched {
+            Some(hit) => router
+                .compiled_routes()
+                .iter()
+                .find(|compiled| compiled.id == hit.rule_id)
+                .map(|compiled| compiled.expression.clone())
+                .unwrap_or_else(|| crate::observe::rules::fallback_expression(router)),
+            None => crate::observe::rules::fallback_expression(router),
+        }
+    }
+
+    #[cfg(feature = "native-api")]
+    fn try_native_rule_expression(
+        &self,
+        conn_info: &ConnectionInfo,
+        expected_outbound: &str,
+    ) -> Option<String> {
+        // Non-blocking lookup preserves kernel final handoff latency during router reloads.
+        let router = self.router.try_read().ok()?;
+        let mut ip_only = conn_info.clone();
+        ip_only.domain = None;
+        let matched = router.route_full(&ip_only);
+        let action = matched.as_ref().map_or(router.fallback(), |hit| hit.action);
+        if action.outbound == expected_outbound {
+            return Some(Self::rule_expression_for_match(&router, matched.as_ref()));
+        }
+        if conn_info.domain.is_some() {
+            let matched = router.route_full(conn_info);
+            let action = matched.as_ref().map_or(router.fallback(), |hit| hit.action);
+            if action.outbound == expected_outbound {
+                return Some(Self::rule_expression_for_match(&router, matched.as_ref()));
+            }
+        }
+        None
+    }
+
     pub(super) async fn prepare_routing(
         &self,
         dial_mode: DialMode,
@@ -255,29 +296,25 @@ impl ControlPlaneHandle {
                 None => self.outbound_index_to_name(index).await,
             }
         };
-        let wants_rule_details = {
-            #[cfg(feature = "native-api")]
-            {
-                self.connection_tracker.needs_rule_details()
-                    || self.connection_tracker.native_enabled()
-            }
-            #[cfg(not(feature = "native-api"))]
-            {
-                self.connection_tracker.needs_rule_details()
-            }
-        };
         if let Some(handoff) = handoff
             && handoff.outbound != OutboundIndex::ControlPlaneRouting as u8
             && !reroute_by_sniffed_domain
-            && !wants_rule_details
+            && !self.connection_tracker.needs_rule_details()
         {
+            let outbound = handoff_name(handoff.outbound).await;
+            #[cfg(feature = "native-api")]
+            let matched_rule_expression = if self.connection_tracker.native_enabled() {
+                self.try_native_rule_expression(conn_info, &outbound)
+            } else {
+                None
+            };
             return RoutingDecision {
-                outbound: handoff_name(handoff.outbound).await,
+                outbound,
                 must: handoff.must != 0,
                 mark: honk_outbound::proxy::DirectMark::new(handoff.mark),
                 matched_rule: None,
                 #[cfg(feature = "native-api")]
-                matched_rule_expression: None,
+                matched_rule_expression,
                 reroute_by_sniffed_domain: false,
                 #[cfg(feature = "native-api")]
                 native_route: record_route.then(super::observation::RouteObservation::kernel),
@@ -342,15 +379,8 @@ impl ControlPlaneHandle {
             let action = matched.as_ref().map_or(router.fallback(), |hit| hit.action);
             #[cfg(feature = "native-api")]
             if self.connection_tracker.native_enabled() {
-                matched_rule_expression = Some(match matched.as_ref() {
-                    Some(hit) => router
-                        .compiled_routes()
-                        .iter()
-                        .find(|compiled| compiled.id == hit.rule_id)
-                        .map(|compiled| compiled.expression.clone())
-                        .unwrap_or_else(|| crate::observe::rules::fallback_expression(&router)),
-                    None => crate::observe::rules::fallback_expression(&router),
-                });
+                matched_rule_expression =
+                    Some(Self::rule_expression_for_match(&router, matched.as_ref()));
             }
             (
                 action.outbound.clone(),

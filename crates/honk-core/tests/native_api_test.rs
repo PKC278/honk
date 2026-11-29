@@ -540,6 +540,8 @@ fn entry(id: &str, network: &str, source: &str, observed: Instant) -> Connection
         proxy: "current-leaf-must-not-be-used".into(),
         routed_outbound: Some("routed-group".into()),
         native_flow_id: None,
+        native_rule_expression: None,
+        native_chain: Vec::new(),
         rule: "private-legacy-rule".into(),
         rule_payload: "private-legacy-payload".into(),
         chains: vec!["private-legacy-chain".into()],

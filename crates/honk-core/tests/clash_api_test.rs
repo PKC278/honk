@@ -1304,6 +1304,10 @@ async fn test_connections_snapshot_and_delete() {
         routed_outbound: None,
         #[cfg(feature = "native-api")]
         native_flow_id: None,
+        #[cfg(feature = "native-api")]
+        native_rule_expression: None,
+        #[cfg(feature = "native-api")]
+        native_chain: Vec::new(),
         rule: "suffix".into(),
         rule_payload: "example.com".into(),
         chains: vec!["node-a".into(), "hk".into(), "proxy".into()],
@@ -1325,6 +1329,10 @@ async fn test_connections_snapshot_and_delete() {
         routed_outbound: None,
         #[cfg(feature = "native-api")]
         native_flow_id: None,
+        #[cfg(feature = "native-api")]
+        native_rule_expression: None,
+        #[cfg(feature = "native-api")]
+        native_chain: Vec::new(),
         rule: "Match".into(),
         rule_payload: String::new(),
         chains: vec!["node-a".into(), "proxy".into()],
@@ -2023,6 +2031,10 @@ async fn test_connections_ws_stream() {
         routed_outbound: None,
         #[cfg(feature = "native-api")]
         native_flow_id: None,
+        #[cfg(feature = "native-api")]
+        native_rule_expression: None,
+        #[cfg(feature = "native-api")]
+        native_chain: Vec::new(),
         rule: "Match".into(),
         rule_payload: String::new(),
         chains: vec!["node-a".into(), "proxy".into()],
