@@ -834,3 +834,32 @@ async fn tunneled_handshake_authenticates_and_follows_the_key_share_option() {
         );
     }
 }
+
+#[tokio::test]
+async fn reality_tfo_handshake_authenticates_and_transfers_data() {
+    let key = PKey::generate(Id::X25519).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mut tfo_node = node(addr, &key, false);
+    tfo_node.tfo = true;
+
+    let server = async {
+        let (conn, _) = listener.accept().await.unwrap();
+        serve_stream(conn, Reply::Authenticated, &key).await
+    };
+    let client = async {
+        let mut stream =
+            crate::proxy::transport::maybe_tls_wrap(&tfo_node, None, CONNECT_TIMEOUT).await?;
+        stream.write_all(CLIENT_DATA).await?;
+        stream.flush().await?;
+        let mut received = vec![0; SERVER_DATA.len()];
+        stream.read_exact(&mut received).await?;
+        anyhow::Ok(received)
+    };
+    let (result, _hello) = timeout(Duration::from_secs(10), async {
+        tokio::join!(client, server)
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.unwrap(), SERVER_DATA);
+}

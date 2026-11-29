@@ -218,16 +218,18 @@ pub async fn connect_marked(
     mark: Option<u32>,
     connect_timeout: Duration,
 ) -> io::Result<TcpStream> {
-    connect_marked_inner(addr, mark, connect_timeout, false, false).await
+    connect_marked_with_peer_inner(addr, mark, connect_timeout, false, false)
+        .await
+        .map(|(stream, _)| stream)
 }
 
-async fn connect_marked_inner(
+async fn connect_marked_with_peer_inner(
     addr: &str,
     mark: Option<u32>,
     connect_timeout: Duration,
     proxy: bool,
     tfo: bool,
-) -> io::Result<TcpStream> {
+) -> io::Result<(TcpStream, SocketAddr)> {
     // Server hostnames are resolved through the bootstrap resolver when one
     // is configured, so proxy-server DNS does not depend on the regular
     // (potentially self-intercepted) DNS path — see `bootstrap` module docs.
@@ -256,7 +258,9 @@ async fn connect_marked_inner(
             if let Some(selection) = selection {
                 selection.selected_ip(addr.ip());
             }
-            connect_marked_addr_observed(addr, mark, connect_timeout, proxy, tfo).await
+            let stream =
+                connect_marked_addr_observed(addr, mark, connect_timeout, proxy, tfo).await?;
+            Ok((stream, addr))
         }
     })
     .await
@@ -298,7 +302,20 @@ pub async fn connect_outbound_with_tfo(
     connect_timeout: Duration,
     tfo: bool,
 ) -> io::Result<TcpStream> {
-    connect_marked_inner(addr, Some(bypass_mark()), connect_timeout, false, tfo).await
+    connect_marked_with_peer_inner(addr, Some(bypass_mark()), connect_timeout, false, tfo)
+        .await
+        .map(|(stream, _)| stream)
+}
+
+/// Connect to a proxy server with optional TCP Fast Open, returning the resolved peer address
+/// because Linux `TCP_FASTOPEN_CONNECT` sockets report `ENOTCONN` from `peer_addr()` until
+/// the deferred handshake completes.
+pub(crate) async fn connect_outbound_with_peer_and_tfo(
+    addr: &str,
+    connect_timeout: Duration,
+    tfo: bool,
+) -> io::Result<(TcpStream, SocketAddr)> {
+    connect_marked_with_peer_inner(addr, Some(bypass_mark()), connect_timeout, false, tfo).await
 }
 
 /// Connect to a fresh proxy endpoint with socket failure provenance and optional TCP Fast Open.
@@ -307,7 +324,19 @@ pub(crate) async fn connect_proxy_with_tfo(
     connect_timeout: Duration,
     tfo: bool,
 ) -> io::Result<TcpStream> {
-    connect_marked_inner(addr, Some(bypass_mark()), connect_timeout, true, tfo).await
+    connect_marked_with_peer_inner(addr, Some(bypass_mark()), connect_timeout, true, tfo)
+        .await
+        .map(|(stream, _)| stream)
+}
+
+/// Connect to a fresh proxy endpoint with socket failure provenance and optional TCP Fast Open,
+/// preserving the resolved peer address before the first TFO write.
+pub(crate) async fn connect_proxy_with_peer_and_tfo(
+    addr: &str,
+    connect_timeout: Duration,
+    tfo: bool,
+) -> io::Result<(TcpStream, SocketAddr)> {
+    connect_marked_with_peer_inner(addr, Some(bypass_mark()), connect_timeout, true, tfo).await
 }
 
 /// Connect to an already-resolved proxy endpoint with socket failure provenance and optional TCP Fast Open.
@@ -392,5 +421,34 @@ mod tests {
         assert_eq!(tcp_fastopen_connect_enabled(&off), 0);
         let on = new_tcp_socket(&addr, None, true).unwrap();
         assert_eq!(tcp_fastopen_connect_enabled(&on), 1);
+    }
+
+    #[tokio::test]
+    async fn connect_proxy_with_peer_and_tfo_returns_resolved_peer_before_first_write() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server_addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut conn, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4];
+            conn.read_exact(&mut buf).await.unwrap();
+            conn.write_all(&buf).await.unwrap();
+        });
+
+        let (mut stream, peer) = super::connect_proxy_with_peer_and_tfo(
+            &server_addr.to_string(),
+            std::time::Duration::from_secs(3),
+            true,
+        )
+        .await
+        .unwrap();
+        assert_eq!(peer, server_addr);
+
+        stream.write_all(b"ping").await.unwrap();
+        let mut reply = [0u8; 4];
+        stream.read_exact(&mut reply).await.unwrap();
+        assert_eq!(&reply, b"ping");
+        server.await.unwrap();
     }
 }

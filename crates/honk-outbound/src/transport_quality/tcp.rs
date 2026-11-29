@@ -1,4 +1,5 @@
 use std::io;
+use std::net::SocketAddr;
 use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -17,8 +18,12 @@ pub(crate) struct TcpPressure {
 
 impl TcpPressure {
     pub(crate) fn new(socket: &TcpStream) -> Self {
+        Self::with_peer(socket, None)
+    }
+
+    pub(crate) fn with_peer(socket: &TcpStream, peer: Option<SocketAddr>) -> Self {
         let sampler = TransportQuality::current().and_then(|quality| {
-            let peer = socket.peer_addr().ok()?;
+            let peer = peer.or_else(|| socket.peer_addr().ok())?;
             Some(CarrierSampler::new(
                 quality,
                 peer.ip().to_canonical().is_ipv6(),
@@ -75,8 +80,13 @@ impl std::os::fd::AsRawFd for ObservedTcp {
 }
 
 impl ObservedTcp {
+    #[cfg(test)]
     pub(crate) fn new(inner: TcpStream) -> Self {
-        let pressure = TcpPressure::new(&inner);
+        Self::with_peer(inner, None)
+    }
+
+    pub(crate) fn with_peer(inner: TcpStream, peer: Option<SocketAddr>) -> Self {
+        let pressure = TcpPressure::with_peer(&inner, peer);
         Self {
             inner,
             pressure,

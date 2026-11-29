@@ -189,20 +189,23 @@ pub(crate) async fn maybe_tls_wrap_concrete(
     let initial_tcp = async {
         match tcp {
             Some(tcp) => {
+                let peer = tcp.peer_addr().ok();
                 if let Some(observer) = crate::runtime::flow_observation::current() {
                     observer.publish(
                         crate::runtime::flow_observation::FlowEvent::TransportAttached {
-                            server_addr: tcp.peer_addr().ok(),
+                            server_addr: peer,
                             resolution_location:
                                 crate::runtime::flow_observation::ResolutionLocation::Unknown,
                         },
                     );
                 }
-                Ok(tcp)
+                Ok((tcp, peer))
             }
             None => {
                 let addr = format!("{}:{}", node.host(), node.port);
-                crate::util::connect_proxy_with_tfo(&addr, connect_timeout, node.tfo).await
+                crate::util::connect_proxy_with_peer_and_tfo(&addr, connect_timeout, node.tfo)
+                    .await
+                    .map(|(tcp, peer)| (tcp, Some(peer)))
             }
         }
     };
@@ -210,9 +213,12 @@ pub(crate) async fn maybe_tls_wrap_concrete(
         let deadline = tokio::time::Instant::now() + connect_timeout * 3;
         let alpn = node.is_xhttp().then_some(b"\x02h2".as_slice());
         let setup = async {
-            let tcp = initial_tcp.await?;
-            let peer = tcp.peer_addr()?;
-            let tcp = ObservedTcp::new(tcp);
+            let (tcp, peer) = initial_tcp.await?;
+            let peer = match peer {
+                Some(peer) => peer,
+                None => tcp.peer_addr()?,
+            };
+            let tcp = ObservedTcp::with_peer(tcp, Some(peer));
             let chrome = crate::tls::chrome_mode();
             let mut tls_stream = match crate::reality::reality_connect_with_key_shares(
                 tcp, &reality, chrome, true, alpn,
@@ -239,7 +245,7 @@ pub(crate) async fn maybe_tls_wrap_concrete(
                             node.tfo,
                         )
                         .await?;
-                        let tcp = ObservedTcp::new(tcp);
+                        let tcp = ObservedTcp::with_peer(tcp, Some(peer));
                         crate::reality::reality_connect_with_key_shares(
                             tcp, &reality, chrome, false, alpn,
                         )
@@ -262,7 +268,8 @@ pub(crate) async fn maybe_tls_wrap_concrete(
                 std::io::Error::new(std::io::ErrorKind::TimedOut, "REALITY setup timeout")
             })?;
     }
-    let mut tcp = ObservedTcp::new(initial_tcp.await?);
+    let (tcp, peer) = initial_tcp.await?;
+    let mut tcp = ObservedTcp::with_peer(tcp, peer);
     if tls.enabled {
         let connector = crate::tls::build_connector(node)?;
         let server_name = node.tls_server_name();

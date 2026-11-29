@@ -254,13 +254,8 @@ pub trait WarmableOutbound: Send + Sync {
 pub trait ProbeableOutbound: Send + Sync {
     async fn test_connectivity(&self, node: &Node) -> bool {
         let addr = format!("{}:{}", node.host(), node.port);
-        match crate::util::connect_outbound_with_tfo(
-            &addr,
-            std::time::Duration::from_secs(3),
-            node.tfo,
-        )
-        .await
-        {
+        // Bare handshake probes send no payload; deferring SYN via TFO would report false success.
+        match crate::util::connect_outbound(&addr, std::time::Duration::from_secs(3)).await {
             Ok(_stream) => true,
             Err(e) => {
                 tracing::debug!(
