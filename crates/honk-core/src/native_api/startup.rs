@@ -13,6 +13,8 @@ use super::config::ConfigService;
 use super::config_write;
 use super::logs::{EngineLevel, LogBinding};
 use super::observation::NativeObservation;
+use super::security::ListenTarget;
+use super::server::NativeListener;
 use super::store::{DatabaseStartup, SourceStore};
 use super::{NativeServer, NativeState};
 use crate::configuration::SourceUpdate;
@@ -37,22 +39,45 @@ impl NativeRuntime {
         engine_level: EngineLevel,
         log_binding: &LogBinding,
     ) -> anyhow::Result<Self> {
-        let listen = control_plane
+        let api_config = control_plane
             .config_handle()
             .read()
             .await
             .experimental
             .native_api
-            .listen
             .clone();
-        let listener = tokio::net::TcpListener::bind(&listen)
-            .await
-            .map_err(|_| anyhow::anyhow!("native API listener bind failed"))?;
-        let listen = listener.local_addr()?;
+        let (listener, target, listen_display): (NativeListener, ListenTarget, String) =
+            if let Some(socket_path) = api_config.unix_socket() {
+                #[cfg(unix)]
+                {
+                    let path = socket_path.to_path_buf();
+                    let listener = NativeListener::bind_unix(&path).map_err(|error| {
+                        anyhow::anyhow!("native API Unix listener bind failed: {error}")
+                    })?;
+                    let display = format!("unix://{}", path.display());
+                    (listener, ListenTarget::Unix, display)
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = socket_path;
+                    anyhow::bail!("native API Unix socket listener is only supported on Unix");
+                }
+            } else {
+                let listener = tokio::net::TcpListener::bind(&api_config.listen)
+                    .await
+                    .map_err(|_| anyhow::anyhow!("native API listener bind failed"))?;
+                let local = listener.local_addr()?;
+                let display = local.to_string();
+                (
+                    NativeListener::Tcp(listener),
+                    ListenTarget::Tcp(local),
+                    display,
+                )
+            };
         let state = NativeState::with_observation(
             control_plane,
             Arc::clone(&observation),
-            listen,
+            target,
             started_at,
             started,
         )
@@ -61,7 +86,7 @@ impl NativeRuntime {
         logs.attach_engine_level(engine_level);
         log_binding.bind(Arc::downgrade(logs));
         let server = NativeServer::start(listener, Arc::new(state));
-        info!(target: "honk_core", %listen, message = "native API listener ready");
+        info!(target: "honk_core", listen = %listen_display, message = "native API listener ready");
         Ok(Self {
             server,
             observation,

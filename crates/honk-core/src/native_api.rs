@@ -104,7 +104,7 @@ impl NativeState {
     pub(crate) async fn with_observation(
         control: &mut ControlPlane,
         observation: Arc<observation::NativeObservation>,
-        listen: SocketAddr,
+        listen: impl Into<security::ListenTarget>,
         started_at: SystemTime,
         started: Instant,
     ) -> anyhow::Result<Self> {

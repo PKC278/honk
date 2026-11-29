@@ -1,7 +1,11 @@
 //! HTTP connection, observer and credential-worker ownership.
 
 use std::collections::{HashMap, hash_map::Entry};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
+#[cfg(unix)]
+use std::os::unix::fs::{FileTypeExt, PermissionsExt};
+#[cfg(unix)]
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::time::{Duration, Instant, SystemTime};
@@ -14,6 +18,8 @@ use hyper_util::{
 };
 use parking_lot::Mutex;
 use tokio::net::{TcpListener, TcpStream};
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 
@@ -149,6 +155,81 @@ impl Drop for NativeConsumer {
     }
 }
 
+pub enum NativeListener {
+    Tcp(TcpListener),
+    #[cfg(unix)]
+    Unix {
+        listener: UnixListener,
+        path: PathBuf,
+    },
+}
+
+impl From<TcpListener> for NativeListener {
+    fn from(listener: TcpListener) -> Self {
+        Self::Tcp(listener)
+    }
+}
+
+enum AcceptedStream {
+    Tcp(TcpStream),
+    #[cfg(unix)]
+    Unix(UnixStream),
+}
+
+impl NativeListener {
+    #[cfg(unix)]
+    pub fn bind_unix(path: &Path) -> std::io::Result<Self> {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+            let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+        }
+        if let Ok(meta) = std::fs::symlink_metadata(path) {
+            if meta.file_type().is_socket() {
+                std::fs::remove_file(path)?;
+            } else {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "refusing to overwrite non-socket path",
+                ));
+            }
+        }
+        let listener = UnixListener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        Ok(Self::Unix {
+            listener,
+            path: path.to_path_buf(),
+        })
+    }
+
+    async fn accept(&self) -> std::io::Result<(AcceptedStream, Peer)> {
+        match self {
+            Self::Tcp(listener) => {
+                let (stream, peer) = listener.accept().await?;
+                Ok((AcceptedStream::Tcp(stream), Peer(peer.ip().to_canonical())))
+            }
+            #[cfg(unix)]
+            Self::Unix { listener, .. } => {
+                let (stream, _) = listener.accept().await?;
+                Ok((
+                    AcceptedStream::Unix(stream),
+                    Peer(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+                ))
+            }
+        }
+    }
+}
+
+impl Drop for NativeListener {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if let Self::Unix { path, .. } = self {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
 /// Owns HTTP connections through bounded grace, then joins admitted credential work.
 pub struct NativeServer {
     stop: watch::Sender<bool>,
@@ -156,11 +237,11 @@ pub struct NativeServer {
 }
 
 impl NativeServer {
-    pub fn start(listener: TcpListener, state: Arc<NativeState>) -> Self {
+    pub fn start(listener: impl Into<NativeListener>, state: Arc<NativeState>) -> Self {
         let (stop, receiver) = watch::channel(false);
         state.tracker.enable_native();
         let consumer = NativeConsumer(Arc::clone(&state.tracker));
-        let supervisor = tokio::spawn(supervise(listener, state, receiver, consumer));
+        let supervisor = tokio::spawn(supervise(listener.into(), state, receiver, consumer));
         Self { stop, supervisor }
     }
 
@@ -230,8 +311,8 @@ impl Body for Tracked {
     }
 }
 
-struct NativeIo {
-    stream: TcpStream,
+struct NativeIo<S> {
+    stream: S,
     idle: std::pin::Pin<Box<tokio::time::Sleep>>,
     write_idle: std::pin::Pin<Box<tokio::time::Sleep>>,
     write_pending: bool,
@@ -239,8 +320,8 @@ struct NativeIo {
     was_busy: bool,
 }
 
-impl NativeIo {
-    fn new(stream: TcpStream, busy: Arc<AtomicUsize>) -> Self {
+impl<S> NativeIo<S> {
+    fn new(stream: S, busy: Arc<AtomicUsize>) -> Self {
         Self {
             stream,
             idle: Box::pin(tokio::time::sleep(Duration::from_secs(30))),
@@ -276,7 +357,7 @@ impl NativeIo {
     }
 }
 
-impl tokio::io::AsyncRead for NativeIo {
+impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for NativeIo<S> {
     fn poll_read(
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
@@ -303,7 +384,7 @@ impl tokio::io::AsyncRead for NativeIo {
     }
 }
 
-impl tokio::io::AsyncWrite for NativeIo {
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for NativeIo<S> {
     fn poll_write(
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
@@ -336,8 +417,9 @@ impl tokio::io::AsyncWrite for NativeIo {
     }
 }
 
-async fn serve<S>(stream: TcpStream, service: S, mut stop: watch::Receiver<bool>)
+async fn serve<S, IO>(stream: IO, service: S, mut stop: watch::Receiver<bool>)
 where
+    IO: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
     S: tower::Service<
             hyper::Request<Tracked>,
             Response = axum::response::Response,
@@ -390,7 +472,7 @@ where
 }
 
 async fn supervise(
-    listener: TcpListener,
+    listener: NativeListener,
     state: Arc<NativeState>,
     mut stop: watch::Receiver<bool>,
     _consumer: NativeConsumer,
@@ -461,7 +543,6 @@ async fn supervise(
                 if std::mem::replace(&mut accept_failing, false) {
                     tracing::info!(message = "native HTTP listener recovered");
                 }
-                let peer = Peer(peer.ip().to_canonical());
                 let Some(slot) = peer_slots.acquire(peer.0) else {
                     drop(stream);
                     tracing::debug!(
@@ -475,7 +556,11 @@ async fn supervise(
                 let stop = connection_receiver.clone();
                 children.spawn(async move {
                     let _slot = slot;
-                    serve(stream, service, stop).await;
+                    match stream {
+                        AcceptedStream::Tcp(stream) => serve(stream, service, stop).await,
+                        #[cfg(unix)]
+                        AcceptedStream::Unix(stream) => serve(stream, service, stop).await,
+                    }
                 });
             }
         }
@@ -602,5 +687,49 @@ mod tests {
             .await
             .expect("a peer stalling mid-body must be disconnected")
             .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unix_listener_sets_0600_serves_http_and_cleans_up_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let sock_path = dir.path().join("run").join("api.sock");
+
+        // Regular files at the target path must not be overwritten.
+        std::fs::create_dir_all(sock_path.parent().unwrap()).unwrap();
+        std::fs::write(&sock_path, b"keep").unwrap();
+        assert!(NativeListener::bind_unix(&sock_path).is_err());
+        std::fs::remove_file(&sock_path).unwrap();
+
+        let listener = NativeListener::bind_unix(&sock_path).unwrap();
+        let mode = std::fs::metadata(&sock_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let router = axum::Router::new().route("/ping", axum::routing::get(|| async { "pong" }));
+        let (stop, receiver) = watch::channel(false);
+        let accept_task = tokio::spawn(async move {
+            let (AcceptedStream::Unix(stream), peer) = listener.accept().await.unwrap() else {
+                panic!("expected unix stream");
+            };
+            assert_eq!(peer.0, IpAddr::V4(Ipv4Addr::LOCALHOST));
+            serve(stream, router, receiver).await;
+            drop(listener);
+        });
+
+        let mut client = UnixStream::connect(&sock_path).await.unwrap();
+        client
+            .write_all(b"GET /ping HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        client.read_to_end(&mut response).await.unwrap();
+        assert!(response.starts_with(b"HTTP/1.1 200"));
+        assert!(response.ends_with(b"pong"));
+        let _ = stop.send(true);
+        accept_task.await.unwrap();
+        assert!(
+            !sock_path.exists(),
+            "unix socket path must be removed when listener drops"
+        );
     }
 }

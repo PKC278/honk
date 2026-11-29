@@ -61,9 +61,22 @@ impl RequestRate {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum ListenTarget {
+    Tcp(SocketAddr),
+    Unix,
+}
+
+impl From<SocketAddr> for ListenTarget {
+    fn from(addr: SocketAddr) -> Self {
+        Self::Tcp(addr)
+    }
+}
+
 pub(super) struct Security {
     expected: Option<[u8; 32]>,
     anonymous_loopback: bool,
+    unix_socket: bool,
     hosts: HashSet<(String, u16)>,
     origins: HashSet<(String, String, u16)>,
     /// The listen port when bound to an unspecified address: an IP-literal
@@ -74,16 +87,27 @@ pub(super) struct Security {
 }
 
 impl Security {
-    pub(super) fn new(config: &NativeApiConfig, listen: SocketAddr) -> Self {
+    pub(super) fn new(config: &NativeApiConfig, listen: impl Into<ListenTarget>) -> Self {
+        let listen = listen.into();
         let mut hosts = HashSet::new();
-        if !listen.ip().is_unspecified() {
-            hosts.insert((listen.ip().to_string(), listen.port()));
-        }
-        if listen.ip().is_loopback() {
-            for host in ["localhost", "127.0.0.1", "::1"] {
-                hosts.insert((host.to_owned(), listen.port()));
+        let (unix_socket, loopback_bind, wildcard_port) = match listen {
+            ListenTarget::Tcp(addr) => {
+                if !addr.ip().is_unspecified() {
+                    hosts.insert((addr.ip().to_string(), addr.port()));
+                }
+                if addr.ip().is_loopback() {
+                    for host in ["localhost", "127.0.0.1", "::1"] {
+                        hosts.insert((host.to_owned(), addr.port()));
+                    }
+                }
+                (
+                    false,
+                    addr.ip().is_loopback(),
+                    addr.ip().is_unspecified().then_some(addr.port()),
+                )
             }
-        }
+            ListenTarget::Unix => (true, false, None),
+        };
         // Extra proxy Hosts do not establish a trustworthy scheme or Origin.
         let mut origins: HashSet<_> = hosts
             .iter()
@@ -98,15 +122,21 @@ impl Security {
                 .iter()
                 .map(|origin| parse_native_origin(origin).expect("validated native origin")),
         );
+        // Unix domain sockets rely on filesystem permissions (0600) and admit local
+        // requests without credentials unless a bearer secret or password is configured.
+        let anonymous_loopback = if unix_socket {
+            config.secret.is_empty() && !config.password_auth
+        } else {
+            config.secret.is_empty() && config.allow_anonymous_loopback && loopback_bind
+        };
         Self {
             expected: (!config.secret.is_empty())
                 .then(|| Sha256::digest(config.secret.as_bytes()).into()),
-            anonymous_loopback: config.secret.is_empty()
-                && config.allow_anonymous_loopback
-                && listen.ip().is_loopback(),
+            anonymous_loopback,
+            unix_socket,
             hosts,
             origins,
-            wildcard_port: listen.ip().is_unspecified().then_some(listen.port()),
+            wildcard_port,
         }
     }
 
@@ -155,6 +185,21 @@ impl Security {
         headers: &HeaderMap,
         request_id: &str,
     ) -> Result<Option<HeaderValue>, ApiError> {
+        let origin = single_header(headers, "origin").map_err(|()| forbidden(request_id))?;
+        if self.unix_socket {
+            // Unix domain sockets are not reachable from browsers over TCP; reject unexpected Origin headers.
+            if let Some(origin) = origin {
+                let allowed = origin
+                    .to_str()
+                    .ok()
+                    .and_then(parse_native_origin)
+                    .is_some_and(|origin| self.origins.contains(&origin));
+                if !allowed {
+                    return Err(forbidden(request_id));
+                }
+            }
+            return Ok(origin.cloned());
+        }
         let authority = single_header(headers, "host")
             .ok()
             .flatten()
@@ -162,7 +207,6 @@ impl Security {
             .and_then(|value| parse_native_authority(value, 80))
             .filter(|authority| self.host_allowed(authority))
             .ok_or_else(|| forbidden(request_id))?;
-        let origin = single_header(headers, "origin").map_err(|()| forbidden(request_id))?;
         if let Some(origin) = origin {
             let allowed = origin
                 .to_str()
@@ -648,4 +692,37 @@ fn too_large(request_id: &str) -> ApiError {
         "The request exceeds an HTTP size limit.",
         Some(request_id.to_owned()),
     )
+}
+
+#[cfg(test)]
+mod unix_security_tests {
+    use super::*;
+
+    #[test]
+    fn unix_socket_admits_without_credentials_and_rejects_untrusted_origin() {
+        let cfg = NativeApiConfig {
+            enabled: true,
+            listen: "unix:///var/run/honk/api.sock".into(),
+            ..Default::default()
+        };
+        let sec = Security::new(&cfg, ListenTarget::Unix);
+        assert!(sec.anonymous_loopback());
+
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("localhost"));
+        assert!(sec.check_origin(&headers, "req-1").is_ok());
+
+        headers.insert(
+            header::ORIGIN,
+            HeaderValue::from_static("http://evil.example"),
+        );
+        assert!(sec.check_origin(&headers, "req-2").is_err());
+
+        let req = Request::builder()
+            .uri("/api/v1/version")
+            .header(header::HOST, "localhost")
+            .body(Body::empty())
+            .unwrap();
+        assert!(sec.authenticate(&req, None, "req-3").is_ok());
+    }
 }

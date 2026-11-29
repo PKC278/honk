@@ -157,6 +157,11 @@ impl NativeApiConfig {
         !self.secret.is_empty() || self.password_auth
     }
 
+    /// Returns the Unix domain socket path when `listen` uses the `unix://` scheme.
+    pub fn unix_socket(&self) -> Option<&std::path::Path> {
+        parse_native_unix_socket(&self.listen)
+    }
+
     pub(crate) fn validate_detailed(
         &self,
         source: &crate::diagnostic::SourceRef,
@@ -214,23 +219,33 @@ impl NativeApiConfig {
             }
         }
         if self.enabled {
-            let listen = self
-                .listen
-                .parse::<std::net::SocketAddr>()
-                .ok()
-                .filter(|addr| addr.port() != 0)
-                .ok_or_else(|| {
-                    invalid(
+            if self.listen.starts_with("unix://") {
+                if self.unix_socket().is_none() {
+                    return Err(invalid(
                         "listen",
-                        "native API requires a numeric IP and nonzero port",
-                    )
-                })?;
-            if !self.credentialed() && !(self.allow_anonymous_loopback && listen.ip().is_loopback())
-            {
-                return Err(invalid(
-                    "secret",
-                    "native API requires a secret, password login, or explicitly anonymous loopback",
-                ));
+                        "native API Unix socket requires an absolute path of at most 104 bytes",
+                    ));
+                }
+            } else {
+                let listen = self
+                    .listen
+                    .parse::<std::net::SocketAddr>()
+                    .ok()
+                    .filter(|addr| addr.port() != 0)
+                    .ok_or_else(|| {
+                        invalid(
+                            "listen",
+                            "native API requires a numeric IP and nonzero port, or unix://<absolute-path>",
+                        )
+                    })?;
+                if !self.credentialed()
+                    && !(self.allow_anonymous_loopback && listen.ip().is_loopback())
+                {
+                    return Err(invalid(
+                        "secret",
+                        "native API requires a secret, password login, or explicitly anonymous loopback",
+                    ));
+                }
             }
         }
         if self
@@ -255,6 +270,29 @@ impl NativeApiConfig {
         }
         Ok(())
     }
+}
+
+/// Maximum Unix socket path length portable across Linux (108) and BSD/macOS (104).
+pub const MAX_NATIVE_UNIX_SOCKET_BYTES: usize = 104;
+
+/// Parse a `unix:///abs/path` native API listener address.
+pub fn parse_native_unix_socket(value: &str) -> Option<&std::path::Path> {
+    let raw = value.strip_prefix("unix://")?;
+    if !raw.starts_with('/')
+        || raw.len() > MAX_NATIVE_UNIX_SOCKET_BYTES
+        || raw.ends_with('/')
+        || raw.bytes().any(|byte| byte == 0 || byte.is_ascii_control())
+    {
+        return None;
+    }
+    let path = std::path::Path::new(raw);
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    path.file_name().map(|_| path)
 }
 
 /// The longest geodata source URL the configuration or the state db accepts.
@@ -352,6 +390,63 @@ pub fn parse_native_origin(value: &str) -> Option<(String, String, u16)> {
 pub(crate) struct LegacyUdpNfqueueConfig {
     #[serde(default)]
     pub(crate) enabled: bool,
+}
+
+#[cfg(test)]
+mod unix_socket_tests {
+    use super::*;
+    use crate::parser::parse_dae_config;
+
+    #[test]
+    fn unix_socket_listen_validates_without_credentials() {
+        let cfg = parse_dae_config(
+            r#"
+            global {}
+            routing { fallback: direct }
+            experimental {
+                native_api {
+                    enabled: true
+                    listen: 'unix:///var/run/honk/api.sock'
+                }
+            }
+            "#,
+        )
+        .expect("unix socket native_api config should parse");
+        cfg.validate()
+            .expect("unix socket native_api config should validate without credentials");
+        assert_eq!(
+            cfg.experimental.native_api.unix_socket(),
+            Some(std::path::Path::new("/var/run/honk/api.sock"))
+        );
+    }
+
+    #[test]
+    fn unix_socket_rejects_relative_parent_or_overlong_paths() {
+        for bad in [
+            "unix://relative.sock",
+            "unix:///var/run/../api.sock",
+            "unix:///var/run/",
+            &format!("unix:///{}", "a".repeat(MAX_NATIVE_UNIX_SOCKET_BYTES)),
+        ] {
+            let text = format!(
+                r#"
+                global {{}}
+                routing {{ fallback: direct }}
+                experimental {{
+                    native_api {{
+                        enabled: true
+                        listen: '{bad}'
+                    }}
+                }}
+                "#
+            );
+            let cfg = parse_dae_config(&text).expect("syntax should parse");
+            assert!(
+                cfg.validate().is_err(),
+                "expected invalid unix socket path: {bad}"
+            );
+        }
+    }
 }
 
 /// Experimental features configuration.
