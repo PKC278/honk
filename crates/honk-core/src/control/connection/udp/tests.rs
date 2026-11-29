@@ -971,6 +971,8 @@ async fn udp_handoff_revalidates_the_original_group_after_a_mode_replacement() -
             must: false,
             mark: None,
             matched_rule: None,
+            #[cfg(feature = "native-api")]
+            matched_rule_expression: None,
             reroute_by_sniffed_domain: false,
             #[cfg(feature = "native-api")]
             native_route: None,

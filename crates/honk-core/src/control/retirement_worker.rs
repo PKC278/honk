@@ -437,6 +437,10 @@ mod tests {
             routed_outbound: None,
             #[cfg(feature = "native-api")]
             native_flow_id: None,
+            #[cfg(feature = "native-api")]
+            native_rule_expression: None,
+            #[cfg(feature = "native-api")]
+            native_chain: Vec::new(),
             rule: "Fallback".to_string(),
             rule_payload: String::new(),
             chains: vec!["direct".to_string()],

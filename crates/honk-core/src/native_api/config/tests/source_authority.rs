@@ -591,6 +591,8 @@ async fn connection_projection_masks_listener_values_without_losing_flow_referen
         proxy: "leaf".into(),
         routed_outbound: Some("group/name@host".into()),
         native_flow_id: Some(flow.id().into()),
+        native_rule_expression: None,
+        native_chain: Vec::new(),
         rule: String::new(),
         rule_payload: String::new(),
         chains: vec![],
@@ -610,6 +612,47 @@ async fn connection_projection_masks_listener_values_without_losing_flow_referen
     assert_eq!(row["outbound"], "group/name@host");
     assert_eq!(row["pname"], "/usr/bin/user@host");
     assert_eq!(row["rule_expression"], "pname(\"/usr/bin/<redacted>\")");
+    assert!(!value.to_string().contains(SECRET));
+    drop(state);
+    fixture.shutdown().await;
+}
+
+#[tokio::test]
+async fn connection_projection_falls_back_to_entry_rule_and_chain_without_flow() {
+    use crate::connection_tracker::ConnectionEntry;
+    use std::sync::atomic::AtomicU64;
+
+    let fixture = Fixture::new(Access::Metadata, false).await;
+    let state = fixture.state.upgrade().unwrap();
+    state.tracker.register(ConnectionEntry {
+        id: "connection-entry-only".into(),
+        source: "192.0.2.10:41000".into(),
+        destination: "198.51.100.2:443".into(),
+        proxy: "node-a".into(),
+        routed_outbound: Some("proxy-group".into()),
+        native_flow_id: None,
+        native_rule_expression: Some(format!("pname(\"/usr/bin/{SECRET}\")")),
+        native_chain: vec!["group-uuid".into(), "node-uuid".into()],
+        rule: String::new(),
+        rule_payload: String::new(),
+        chains: vec![],
+        upload: Arc::new(AtomicU64::new(12)),
+        download: Arc::new(AtomicU64::new(34)),
+        start_time: Instant::now(),
+        domain: Some("example.com".into()),
+        network: "tcp".into(),
+        process: None,
+        process_path: None,
+    });
+    let value = fixture.get("/api/v1/connections?detail=full").await;
+    let row = &value["tcp"][0];
+    assert_eq!(row["id"], "connection-entry-only");
+    assert!(row["flow_id"].is_null());
+    assert_eq!(row["outbound"], "proxy-group");
+    assert_eq!(row["chain"], json!(["group-uuid", "node-uuid"]));
+    assert_eq!(row["chain_source"], "evaluation");
+    assert_eq!(row["rule_expression"], "pname(\"/usr/bin/<redacted>\")");
+    assert_eq!(row["rule_source"], "recomputed");
     assert!(!value.to_string().contains(SECRET));
     drop(state);
     fixture.shutdown().await;

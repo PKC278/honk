@@ -129,6 +129,8 @@ async fn native_bulk_oversize_counts_unowned_mapped_sources_before_any_close() -
                 proxy: "direct".into(),
                 routed_outbound: None,
                 native_flow_id: None,
+                native_rule_expression: None,
+                native_chain: Vec::new(),
                 rule: String::new(),
                 rule_payload: String::new(),
                 chains: Vec::new(),

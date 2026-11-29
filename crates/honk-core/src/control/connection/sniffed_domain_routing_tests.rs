@@ -35,6 +35,8 @@ fn direct_mark_preserves_rule_and_clears_override() {
             must: false,
             mark,
             matched_rule: None,
+            #[cfg(feature = "native-api")]
+            matched_rule_expression: None,
             reroute_by_sniffed_domain: false,
             #[cfg(feature = "native-api")]
             native_route: None,

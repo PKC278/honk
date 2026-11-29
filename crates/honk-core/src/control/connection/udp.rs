@@ -304,6 +304,8 @@ impl ControlPlaneHandle {
                 must: true,
                 mark,
                 matched_rule: None,
+                #[cfg(feature = "native-api")]
+                matched_rule_expression: None,
                 reroute_by_sniffed_domain: false,
                 #[cfg(feature = "native-api")]
                 native_route: None,
@@ -331,6 +333,8 @@ impl ControlPlaneHandle {
         #[cfg(feature = "ebpf")]
         let reroute_by_sniffed_domain = route.reroute_by_sniffed_domain;
         let matched_rule = route.matched_rule.take();
+        #[cfg(feature = "native-api")]
+        let matched_rule_expression = route.matched_rule_expression.take();
         let routed_constraint = if group_owner && !route.reroute_by_sniffed_domain {
             OutboundConstraint::Group
         } else {
@@ -904,18 +908,34 @@ impl ControlPlaneHandle {
                     let (rule, rule_payload) =
                         matched_rule.unwrap_or_else(|| ("Fallback".to_string(), String::new()));
                     let (upload, download) = endpoint.byte_counters();
+                    #[cfg(feature = "native-api")]
+                    let native_enabled = self.connection_tracker.native_enabled();
+                    #[cfg(feature = "native-api")]
+                    let native_chain = if native_enabled {
+                        super::routing::native_selection_chain(
+                            &selection_chain,
+                            node.protocol(),
+                            &target.selected_member().0.to_string(),
+                            Some(&close_group_ids),
+                        )
+                    } else {
+                        Vec::new()
+                    };
                     crate::connection_tracker::ConnectionEntry {
                         id,
                         source: client_addr.to_string(),
                         destination: original_dst.to_string(),
                         proxy: node.name.clone(),
                         #[cfg(feature = "native-api")]
-                        routed_outbound: self
-                            .connection_tracker
-                            .native_enabled()
-                            .then(|| outbound_name.clone()),
+                        routed_outbound: native_enabled.then(|| outbound_name.clone()),
                         #[cfg(feature = "native-api")]
                         native_flow_id: endpoint.native.flow().map(|flow| flow.id().to_owned()),
+                        #[cfg(feature = "native-api")]
+                        native_rule_expression: native_enabled
+                            .then_some(matched_rule_expression)
+                            .flatten(),
+                        #[cfg(feature = "native-api")]
+                        native_chain,
                         rule,
                         rule_payload,
                         chains: connection_chains(

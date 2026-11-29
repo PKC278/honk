@@ -521,6 +521,23 @@ fn connection(state: &NativeState, entry: &ConnectionEntry, full: bool) -> Conne
         .native_flow_id
         .as_deref()
         .and_then(|id| state.observation.core.flows.connection_evidence(id));
+    let (chain, chain_source) = match evidence.as_ref() {
+        Some(value) if !value.chain.is_empty() || value.chain_source != "unknown" => {
+            (value.chain.clone(), value.chain_source)
+        }
+        _ if !entry.native_chain.is_empty() => (entry.native_chain.clone(), "evaluation"),
+        _ => (Vec::new(), "unknown"),
+    };
+    let (rule_expression, rule_source) = match evidence.as_ref() {
+        Some(value) if value.rule_expression.is_some() => {
+            (value.rule_expression.clone(), value.rule_source)
+        }
+        _ if entry.native_rule_expression.is_some() => (
+            entry.native_rule_expression.clone(),
+            crate::observe::vocab::RuleSource::Recomputed,
+        ),
+        _ => (None, crate::observe::vocab::RuleSource::Unknown),
+    };
     Connection {
         id: entry.id.clone(),
         flow_id: entry.native_flow_id.clone(),
@@ -530,22 +547,11 @@ fn connection(state: &NativeState, entry: &ConnectionEntry, full: bool) -> Conne
         dst: full.then(|| entry.destination.clone()),
         domain: full.then(|| entry.domain.clone()),
         outbound: entry.routed_outbound.clone(),
-        chain: evidence
-            .as_ref()
-            .map(|value| value.chain.clone())
-            .unwrap_or_default(),
-        chain_source: evidence
-            .as_ref()
-            .map_or("unknown", |value| value.chain_source),
+        chain,
+        chain_source,
         rule_id: evidence.as_ref().and_then(|value| value.rule_id.clone()),
-        rule_expression: evidence
-            .as_ref()
-            .and_then(|value| value.rule_expression.clone()),
-        rule_source: evidence
-            .as_ref()
-            .map_or(crate::observe::vocab::RuleSource::Unknown, |value| {
-                value.rule_source
-            }),
+        rule_expression,
+        rule_source,
         ingress: None,
         domain_source: evidence.as_ref().and_then(|value| value.domain_source),
         started_at: evidence.map(|value| value.started_at),

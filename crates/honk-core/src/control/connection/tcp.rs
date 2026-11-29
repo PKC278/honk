@@ -95,6 +95,8 @@ impl ControlPlaneHandle {
             must: true,
             mark: honk_outbound::proxy::DirectMark::new(handoff.mark),
             matched_rule: None,
+            #[cfg(feature = "native-api")]
+            matched_rule_expression: None,
             reroute_by_sniffed_domain: false,
             #[cfg(feature = "native-api")]
             native_route: record_route.then(super::observation::RouteObservation::kernel),
@@ -345,6 +347,8 @@ impl ControlPlaneHandle {
                 observation.routed(&mut route);
                 let reroute_by_sniffed_domain = route.reroute_by_sniffed_domain;
                 let matched_rule = route.matched_rule.take();
+                #[cfg(feature = "native-api")]
+                let matched_rule_expression = route.matched_rule_expression.take();
                 let mode_decision = self
                     .apply_mode_override(&mut route, OutboundConstraint::Any)
                     .await;
@@ -733,22 +737,40 @@ impl ControlPlaneHandle {
                             let id = uuid::Uuid::new_v4().to_string();
                             let (rule, rule_payload) = matched_rule
                                 .unwrap_or_else(|| ("Fallback".to_string(), String::new()));
+                            let selection_chain =
+                                selection_chains.remove(&target.key()).unwrap_or_default();
+                            #[cfg(feature = "native-api")]
+                            let native_enabled = self.connection_tracker.native_enabled();
+                            #[cfg(feature = "native-api")]
+                            let native_chain = if native_enabled {
+                                super::routing::native_selection_chain(
+                                    &selection_chain,
+                                    node.protocol(),
+                                    &target.selected_member().0.to_string(),
+                                    close_catalog.as_ref().map(|catalog| &catalog.groups),
+                                )
+                            } else {
+                                Vec::new()
+                            };
                             crate::connection_tracker::ConnectionEntry {
                                 id,
                                 source: client_addr.to_string(),
                                 destination: original_dst.to_string(),
                                 proxy: node.name.clone(),
                                 #[cfg(feature = "native-api")]
-                                routed_outbound: self
-                                    .connection_tracker
-                                    .native_enabled()
-                                    .then(|| outbound_name.clone()),
+                                routed_outbound: native_enabled.then(|| outbound_name.clone()),
                                 #[cfg(feature = "native-api")]
                                 native_flow_id: observation.flow().map(|flow| flow.id().to_owned()),
+                                #[cfg(feature = "native-api")]
+                                native_rule_expression: native_enabled
+                                    .then_some(matched_rule_expression)
+                                    .flatten(),
+                                #[cfg(feature = "native-api")]
+                                native_chain,
                                 rule,
                                 rule_payload,
                                 chains: connection_chains(
-                                    selection_chains.remove(&target.key()).unwrap_or_default(),
+                                    selection_chain,
                                     node,
                                     target.hop_names(),
                                     target.collapse == crate::group::ExitCollapse::Direct,

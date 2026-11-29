@@ -25,12 +25,43 @@ pub(super) fn connection_chains(
     selection_chain
 }
 
+#[cfg(feature = "native-api")]
+pub(super) fn native_selection_chain(
+    selection_chain: &[String],
+    protocol: honk_config::types::NodeProtocol,
+    member_id: &str,
+    group_ids: Option<&std::collections::HashMap<String, String>>,
+) -> Vec<String> {
+    if matches!(
+        protocol,
+        honk_config::types::NodeProtocol::Direct | honk_config::types::NodeProtocol::Block
+    ) {
+        return Vec::new();
+    }
+    let Some(group_ids) = group_ids else {
+        return Vec::new();
+    };
+    let count = selection_chain.len().saturating_sub(1);
+    let Some(mut chain) = selection_chain
+        .iter()
+        .take(count)
+        .map(|name| group_ids.get(name).cloned())
+        .collect::<Option<Vec<_>>>()
+    else {
+        return Vec::new();
+    };
+    chain.push(member_id.to_owned());
+    chain
+}
+
 #[derive(Debug)]
 pub(super) struct RoutingDecision {
     pub(super) outbound: String,
     pub(super) must: bool,
     pub(super) mark: Option<honk_outbound::proxy::DirectMark>,
     pub(super) matched_rule: Option<(String, String)>,
+    #[cfg(feature = "native-api")]
+    pub(super) matched_rule_expression: Option<String>,
     pub(super) reroute_by_sniffed_domain: bool,
     #[cfg(feature = "native-api")]
     pub(super) native_route: Option<super::observation::RouteObservation>,
@@ -224,16 +255,29 @@ impl ControlPlaneHandle {
                 None => self.outbound_index_to_name(index).await,
             }
         };
+        let wants_rule_details = {
+            #[cfg(feature = "native-api")]
+            {
+                self.connection_tracker.needs_rule_details()
+                    || self.connection_tracker.native_enabled()
+            }
+            #[cfg(not(feature = "native-api"))]
+            {
+                self.connection_tracker.needs_rule_details()
+            }
+        };
         if let Some(handoff) = handoff
             && handoff.outbound != OutboundIndex::ControlPlaneRouting as u8
             && !reroute_by_sniffed_domain
-            && !self.connection_tracker.needs_rule_details()
+            && !wants_rule_details
         {
             return RoutingDecision {
                 outbound: handoff_name(handoff.outbound).await,
                 must: handoff.must != 0,
                 mark: honk_outbound::proxy::DirectMark::new(handoff.mark),
                 matched_rule: None,
+                #[cfg(feature = "native-api")]
+                matched_rule_expression: None,
                 reroute_by_sniffed_domain: false,
                 #[cfg(feature = "native-api")]
                 native_route: record_route.then(super::observation::RouteObservation::kernel),
@@ -257,6 +301,8 @@ impl ControlPlaneHandle {
                     && !reroute_by_sniffed_domain
             }))
         .then(super::observation::RouteObservation::kernel);
+        #[cfg(feature = "native-api")]
+        let mut matched_rule_expression = None;
         let (userspace_outbound, userspace_must, userspace_mark, matched_rule) = {
             let router = self.router.read().await;
             #[cfg(feature = "native-api")]
@@ -294,6 +340,18 @@ impl ControlPlaneHandle {
             let matched = router.route_full(&routing_conn_info);
             // First matching rule's action, else the configured fallback action.
             let action = matched.as_ref().map_or(router.fallback(), |hit| hit.action);
+            #[cfg(feature = "native-api")]
+            if self.connection_tracker.native_enabled() {
+                matched_rule_expression = Some(match matched.as_ref() {
+                    Some(hit) => router
+                        .compiled_routes()
+                        .iter()
+                        .find(|compiled| compiled.id == hit.rule_id)
+                        .map(|compiled| compiled.expression.clone())
+                        .unwrap_or_else(|| crate::observe::rules::fallback_expression(&router)),
+                    None => crate::observe::rules::fallback_expression(&router),
+                });
+            }
             (
                 action.outbound.clone(),
                 action.must,
@@ -330,6 +388,8 @@ impl ControlPlaneHandle {
             must,
             mark,
             matched_rule,
+            #[cfg(feature = "native-api")]
+            matched_rule_expression,
             reroute_by_sniffed_domain,
             #[cfg(feature = "native-api")]
             native_route,

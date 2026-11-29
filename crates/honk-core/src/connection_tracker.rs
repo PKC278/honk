@@ -209,6 +209,10 @@ pub struct ConnectionEntry {
     pub routed_outbound: Option<String>,
     #[cfg(feature = "native-api")]
     pub native_flow_id: Option<String>,
+    #[cfg(feature = "native-api")]
+    pub native_rule_expression: Option<String>,
+    #[cfg(feature = "native-api")]
+    pub native_chain: Vec<String>,
     pub rule: String,
     pub rule_payload: String,
     pub chains: Vec<String>,
@@ -575,6 +579,8 @@ mod tests {
                 proxy: "direct".into(),
                 routed_outbound: Some("direct".into()),
                 native_flow_id: None,
+                native_rule_expression: None,
+                native_chain: Vec::new(),
                 rule: String::new(),
                 rule_payload: String::new(),
                 chains: Vec::new(),
